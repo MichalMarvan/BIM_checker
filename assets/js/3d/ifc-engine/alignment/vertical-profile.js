@@ -28,7 +28,7 @@ const EPS = 1e-9;
  * Sestaví vertikální profil z DOM elementu <ProfAlign>.
  * @param {Element|null} profAlignEl
  * @param {number} [unitScale=1] — převod jednotek (sta/výška/délky) na metry.
- * @returns {{ entries: Array, staStart: number, staEnd: number, warnings: string[] } | null}
+ * @returns {{ entries: Array, staStart: number, staEnd: number, warnings: Array<{key: string, params: object}> } | null}
  */
 export function buildVerticalProfile(profAlignEl, unitScale = 1) {
   if (!profAlignEl) return null;
@@ -161,11 +161,11 @@ function clampCurveLengths(entries, warnings) {
 
     if (cur.type === 'unsympara') {
       if (cur.lengthIn > distPrev + EPS) {
-        warnings.push(`Nesymetrická parabola na staničení ${cur.station.toFixed(2)}: vstupní délka ${cur.lengthIn.toFixed(2)} m překračuje vzdálenost k předchozímu vrcholu (${distPrev.toFixed(2)} m) — zkráceno.`);
+        warnings.push({ key: 'viewer3d.landxml.parabolaIn', params: { station: cur.station.toFixed(2), length: cur.lengthIn.toFixed(2), limit: distPrev.toFixed(2) } });
         cur.lengthIn = distPrev;
       }
       if (cur.lengthOut > distNext + EPS) {
-        warnings.push(`Nesymetrická parabola na staničení ${cur.station.toFixed(2)}: výstupní délka ${cur.lengthOut.toFixed(2)} m překračuje vzdálenost k dalšímu vrcholu (${distNext.toFixed(2)} m) — zkráceno.`);
+        warnings.push({ key: 'viewer3d.landxml.parabolaOut', params: { station: cur.station.toFixed(2), length: cur.lengthOut.toFixed(2), limit: distNext.toFixed(2) } });
         cur.lengthOut = distNext;
       }
     } else {
@@ -173,8 +173,7 @@ function clampCurveLengths(entries, warnings) {
       const half = cur.length / 2;
       const maxHalf = Math.min(distPrev, distNext);
       if (half > maxHalf + EPS) {
-        const label = cur.type === 'circ' ? 'Kruhový oblouk' : 'Symetrická parabola';
-        warnings.push(`${label} na staničení ${cur.station.toFixed(2)}: délka ${cur.length.toFixed(2)} m překračuje dostupnou vzdálenost k sousednímu vrcholu — zkráceno na ${(maxHalf * 2).toFixed(2)} m.`);
+        warnings.push({ key: 'viewer3d.landxml.curveLength', params: { station: cur.station.toFixed(2), length: cur.length.toFixed(2), limit: (maxHalf * 2).toFixed(2) } });
         cur.length = maxHalf * 2;
       }
     }

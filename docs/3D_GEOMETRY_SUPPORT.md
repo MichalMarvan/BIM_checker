@@ -18,11 +18,17 @@ typy vidět v panelu **Modely → Další akce → Informace** a v
 | `IfcRevolvedAreaSolid` | Přesná pro podporované profily | Rotační těleso je vzorkováno do sítě. |
 | `IfcSweptDiskSolid` | Přesná s tesselační tolerancí | Trasa a kruhový průřez jsou vzorkovány. |
 | `IfcMappedItem` | Přesná | Sdílená geometrie a transformační matice se skládají rekurzivně. |
-| `IfcBooleanResult` / `IfcBooleanClippingResult` – rozdíl dvou vysunutí | Přesná | Podporován je rozpoznaný koplanární 2D rozdíl. |
-| Ostatní booleovské CSG | Aproximace | Vykreslí se první operand; počet je hlášen jako `fallbackGeometryCount`. |
+| `IfcBooleanResult` / `IfcBooleanClippingResult` | Přesná s tesselační tolerancí | Sjednocení, průnik a rozdíl včetně vnořených stromů. Když výpočet selže, vykreslí se první operand a zvýší se `fallbackGeometryCount`. |
+| Otvory (`IfcRelVoidsElement`) | Přesná s tesselační tolerancí | Odečtou se od prvku. Otvor s reprezentací `Reference` je podle normy v tělese už vyříznutý, znovu se neodečítá. |
+| `IfcSite` a další prostorové celky s vlastním tvarem | Přesná | Terén a výkopy se kreslí. `IfcSpace`, `IfcSpatialZone` a `IfcExternalSpatialElement` zůstávají skryté. |
 | Křivky, text, anotace a ostatní neuvedené položky | Nevykresleno | Typ se objeví v `unsupportedRepresentationTypes`, pokud je součástí tělové reprezentace produktu. |
 | `Axis`, `FootPrint`, `BoundingBox`, `Curve2D`, anotace | Záměrně vynecháno | Pomocné reprezentace nejsou součástí objemového 3D zobrazení. |
 | `IfcOpeningElement`, `IfcSpace` | Záměrně skryto | Nevykreslují se jako plná tělesa, aby nezakrývala stavební prvky. |
+
+## Známá omezení
+
+- Neúplné jsou spline plochy a dutiny v advanced brep, obecné křivky na ploše,
+  sklon přírub u profilů a složené profily v rotačních tělesech.
 
 ## Diagnostické údaje
 

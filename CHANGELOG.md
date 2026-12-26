@@ -12,6 +12,10 @@ All notable changes to this project will be documented in this file.
 - Property set lists replaced with the official buildingSMART templates; two entities that do not exist in IFC removed
 - **BCF 2.1 export** is valid against the official schema and carries the camera, selected elements and comments; import reads them back and updates a topic with the same GUID
 - bSDD proxy accepts only the exact bSDD origin
+- **3D viewer:** openings and all boolean operations are cut out of the elements, terrain and excavations stored in `IfcSite` are drawn, IFC 4.3 facilities appear in the spatial structure
+- **3D viewer:** alignments follow station equations from IFC and LandXML, and focusing an alignment moves the camera to the right place
+- **3D viewer:** area measurement no longer returns zero when the first points lie on one line
+- **3D viewer:** visible tools and panels are available in English as well as Czech
 
 ### Changed
 - CI uses the `development` commit of the buildingSMART/IDS corpus with no accepted mismatches

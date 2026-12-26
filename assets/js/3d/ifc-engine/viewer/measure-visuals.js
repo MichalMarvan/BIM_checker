@@ -2,6 +2,7 @@
 
 import * as THREE from 'three';
 import { screenScale } from './screen-scale.js';
+import { tr } from '../../i18n.js';
 
 const MARKER_COLOR = 0x4facfe;
 const LINE_COLOR = 0x4facfe;
@@ -60,7 +61,7 @@ function buildLabelHTML(type, points, value, coords) {
   if (type === 'area' && points.length >= 3) {
     const per = perimeter(points).toFixed(2);
     return `<div>${value.toFixed(2)} m²</div>`
-      + `<div class="measure-label__sub">obvod ${per} m</div>`;
+      + `<div class="measure-label__sub">${tr('viewer3d.measure.perimeter')} ${per} m</div>`;
   }
   return null;
 }

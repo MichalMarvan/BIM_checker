@@ -4,10 +4,13 @@
 // Floating right-side panel manager for the 3D viewer.
 // Lazy-loads panel modules on first activation; one panel open at a time.
 
+import { tr } from '../i18n.js';
+
 const registry = new Map();
 let activeTool = null;
 let activeInstance = null;
 let host = null;
+let lastArguments = null;
 
 function ensureHost() {
   if (host) return host;
@@ -44,13 +47,14 @@ export async function togglePanel(toolId, engine, ctx = {}) {
     return;
   }
 
+  lastArguments = [toolId, engine, ctx];
   ensureHost();
   host.hidden = false;
   host.innerHTML = `
     <section class="v3d-panel" data-tool="${toolId}">
       <header class="v3d-panel__header">
         <h3 class="v3d-panel__title" data-role="title">${toolId}</h3>
-        <button class="v3d-panel__close" data-role="close" aria-label="Close">×</button>
+        <button class="v3d-panel__close" data-role="close" aria-label="${tr('viewer3d.close')}">×</button>
       </header>
       <div class="v3d-panel__body" data-role="body"></div>
     </section>
@@ -73,6 +77,13 @@ export async function togglePanel(toolId, engine, ctx = {}) {
     console.error('[panel-manager] failed to load panel', toolId, err);
     body.innerHTML = `<div class="v3d-panel__error">Failed: ${err.message || err}</div>`;
   }
+}
+
+/** Build the open panel again, e.g. after a change of language. */
+export async function reopenPanel() {
+  if (!activeTool) return;
+  closePanel();
+  await togglePanel(...lastArguments);
 }
 
 export function closePanel() {

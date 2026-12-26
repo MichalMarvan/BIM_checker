@@ -3,33 +3,24 @@
 // (registr měření); panel jen řídí interakci a vykresluje seznam z getMeasurements().
 
 import '../../common/csv.js';
+import { tr } from '../i18n.js';
 
 const MODES = [
-    { id: 'distance', label: '📏 Vzdálenost', need: 2 },
-    { id: 'edge', label: '⟍ Hrana', need: 1 },
-    { id: 'angle', label: '∠ Úhel', need: 3 },
-    { id: 'area', label: '▱ Plocha', need: 3 },
-    { id: 'point', label: '📍 Bod', need: 1 },
+    { id: 'distance', icon: '📏', need: 2 },
+    { id: 'edge', icon: '⟍', need: 1 },
+    { id: 'angle', icon: '∠', need: 3 },
+    { id: 'area', icon: '▱', need: 3 },
+    { id: 'point', icon: '📍', need: 1 },
 ];
-const MODE_CZ = { distance: 'Vzdálenost', edge: 'Hrana', angle: 'Úhel', area: 'Plocha', point: 'Bod' };
-const SNAPS = [
-    { id: 'vertex', label: 'Vrchol' },
-    { id: 'midpoint', label: 'Střed hrany' },
-    { id: 'center', label: 'Těžiště' },
-    { id: 'edge', label: 'Hrana' },
-    { id: 'perpendicular', label: '⟂ Kolmice' },
-    { id: 'intersection', label: '× Průsečík' },
-];
-const SNAP_CZ = {
-    vertex: 'Vrchol', midpoint: 'Střed hrany', center: 'Těžiště', edge: 'Hrana',
-    perpendicular: 'Kolmice', intersection: 'Průsečík', surface: 'Povrch',
-};
+const SNAPS = ['vertex', 'midpoint', 'center', 'edge', 'perpendicular', 'intersection'];
+const modeName = id => tr(`viewer3d.measure.mode.${id}`);
+const snapName = id => tr(`viewer3d.measure.snap.${id}`);
 
 export default class MeasurePanel {
     constructor({ engine, host, titleEl }) {
         this.engine = engine;
         this.host = host;
-        titleEl.textContent = 'Měření';
+        titleEl.textContent = tr('viewer3d.measure.title');
         this._mode = 'distance';
         this._snaps = new Set(['vertex', 'midpoint', 'edge']);
         this._points = [];        // rozpracované body [[x,y,z], ...]
@@ -61,45 +52,45 @@ export default class MeasurePanel {
         const anyVisible = items.some(m => m.visible);
         this.host.innerHTML = `
       <div class="v3d-panel__section">
-        <h4>Režim měření</h4>
+        <h4>${tr('viewer3d.measure.modeHeading')}</h4>
         <div class="v3d-panel__pills" data-role="modes">
-          ${MODES.map(m => `<button class="v3d-pill ${this._mode === m.id ? 'active' : ''}" data-mode="${m.id}">${m.label}</button>`).join('')}
+          ${MODES.map(m => `<button class="v3d-pill ${this._mode === m.id ? 'active' : ''}" data-mode="${m.id}">${m.icon} ${modeName(m.id)}</button>`).join('')}
         </div>
       </div>
       <div class="v3d-panel__section">
-        <h4>Přichytávání</h4>
+        <h4>${tr('viewer3d.measure.snapHeading')}</h4>
         <div class="v3d-panel__pills" data-role="snap">
-          ${SNAPS.map(s => `<button class="v3d-pill ${this._snaps.has(s.id) ? 'active' : ''}" data-snap="${s.id}">${s.label}</button>`).join('')}
+          ${SNAPS.map(id => `<button class="v3d-pill ${this._snaps.has(id) ? 'active' : ''}" data-snap="${id}">${snapName(id)}</button>`).join('')}
         </div>
         <p class="v3d-panel__hint">${escapeHtml(this._modeHint())}</p>
       </div>
       <div data-role="status"></div>
       <hr class="v3d-panel__divider" />
       <div class="v3d-panel__section">
-        <h4>Měření <span class="v3d-panel__badge">${items.length}</span></h4>
+        <h4>${tr('viewer3d.measure.title')} <span class="v3d-panel__badge">${items.length}</span></h4>
         ${items.length > 0 ? `
           <div class="v3d-panel__field">
             <div class="v3d-panel__row">
-              <button class="v3d-panel__btn v3d-panel__btn--sm" data-act="${anyVisible ? 'hide-all' : 'show-all'}">${anyVisible ? '🙈 Skrýt vše' : '👁 Zobrazit vše'}</button>
+              <button class="v3d-panel__btn v3d-panel__btn--sm" data-act="${anyVisible ? 'hide-all' : 'show-all'}">${anyVisible ? `🙈 ${tr('viewer3d.common.hideAll')}` : `👁 ${tr('viewer3d.common.showAll')}`}</button>
               <button class="v3d-panel__btn v3d-panel__btn--sm" data-act="export-csv">⇣ CSV</button>
               <button class="v3d-panel__btn v3d-panel__btn--sm" data-act="export-json">⇣ JSON</button>
-              <button class="v3d-panel__btn v3d-panel__btn--sm v3d-panel__btn--danger" data-act="clear">✕ Smazat vše</button>
+              <button class="v3d-panel__btn v3d-panel__btn--sm v3d-panel__btn--danger" data-act="clear">✕ ${tr('viewer3d.common.deleteAll')}</button>
             </div>
           </div>
           ${items.slice().reverse().map(m => `
             <div class="v3d-panel__item" data-id="${escapeHtml(m.id)}">
               <div class="v3d-panel__item-main">
                 <div class="v3d-panel__item-title">${escapeHtml(m.type === 'point' ? fmtCoords(m.coords || m.points[0]) : fmt(m.value, m.unit))}</div>
-                <div class="v3d-panel__item-sub">${escapeHtml(m.label || MODE_CZ[m.type] || m.type)}${m.visible ? '' : ' · skryto'}</div>
+                <div class="v3d-panel__item-sub">${escapeHtml(m.label || modeName(m.type))}${m.visible ? '' : ` · ${tr('viewer3d.common.hidden')}`}</div>
               </div>
-              <button class="v3d-panel__item-btn" data-act="vis" data-id="${escapeHtml(m.id)}" title="${m.visible ? 'Skrýt' : 'Zobrazit'}">${m.visible ? '👁' : '◌'}</button>
-              <button class="v3d-panel__item-btn" data-act="rename" data-id="${escapeHtml(m.id)}" title="Přejmenovat">✎</button>
-              <button class="v3d-panel__item-btn v3d-panel__item-btn--danger" data-act="rm" data-id="${escapeHtml(m.id)}" title="Smazat">✕</button>
+              <button class="v3d-panel__item-btn" data-act="vis" data-id="${escapeHtml(m.id)}" title="${m.visible ? tr('viewer3d.common.hide') : tr('viewer3d.common.show')}">${m.visible ? '👁' : '◌'}</button>
+              <button class="v3d-panel__item-btn" data-act="rename" data-id="${escapeHtml(m.id)}" title="${tr('viewer3d.common.rename')}">✎</button>
+              <button class="v3d-panel__item-btn v3d-panel__item-btn--danger" data-act="rm" data-id="${escapeHtml(m.id)}" title="${tr('viewer3d.common.delete')}">✕</button>
             </div>`).join('')}
         ` : `
           <div class="v3d-panel__empty">
             <div class="v3d-panel__empty-icon">📏</div>
-            <p>Zatím žádná měření.<br>Zvolte režim a klikejte do modelu.</p>
+            <p>${tr('viewer3d.measure.empty')}</p>
           </div>
         `}
       </div>
@@ -110,13 +101,7 @@ export default class MeasurePanel {
     }
 
     _modeHint() {
-        return {
-            distance: 'Klikněte 2 body v modelu.',
-            edge: 'Najeďte na hranu a klikněte — změří se rovnou.',
-            angle: 'Klikněte 3 body — vrchol úhlu jako druhý.',
-            area: 'Klikejte body obrysu (min. 3), dokončete dvojklikem nebo Enter.',
-            point: 'Klikněte na plochu — bod se souřadnicemi se přidá rovnou.',
-        }[this._mode] || 'Aktivní přichytávání se použijí při klikání do modelu.';
+        return tr(`viewer3d.measure.hint.${this._mode}`);
     }
 
     _setStatus(text, type = 'ok') {
@@ -155,7 +140,7 @@ export default class MeasurePanel {
             this._renderPanel();
         } else if (act === 'rename') {
             const m = (this.engine.getMeasurements?.() || []).find(x => x.id === id);
-            const n = prompt('Název měření:', m?.label || '');
+            const n = prompt(tr('viewer3d.measure.renamePrompt'), m?.label || '');
             if (n !== null) {
                 this.engine.updateMeasurement?.(id, { label: n }); this._renderPanel();
             }
@@ -172,7 +157,7 @@ export default class MeasurePanel {
             }
             this._renderPanel();
         } else if (act === 'clear') {
-            if (confirm('Smazat všechna měření?')) {
+            if (confirm(tr('viewer3d.measure.confirmClear'))) {
                 this.engine.clearMeasurements?.(); this._renderPanel();
             }
         } else if (act === 'export-csv') {
@@ -186,7 +171,7 @@ export default class MeasurePanel {
     _attachInteraction() {
         const canvas = document.querySelector('#viewerContainer canvas');
         if (!canvas) {
-            this._setStatus('Plátno vieweru nenalezeno — načtěte nejprve model.', 'warn'); return;
+            this._setStatus(tr('viewer3d.measure.noCanvas'), 'warn'); return;
         }
         this._canvas = canvas;
 
@@ -230,7 +215,7 @@ export default class MeasurePanel {
                 v?.showEdgeHighlight?.(edge.a, edge.b);
                 v?.hideSnapPreview?.();
                 const len = this.engine.measureDistance?.(edge.a, edge.b);
-                this._showSnapTip(e, 'Hrana', Number.isFinite(len) ? fmt(len, 'm') : null);
+                this._showSnapTip(e, snapName('edge'), Number.isFinite(len) ? fmt(len, 'm') : null);
             } else {
                 v?.hideEdgeHighlight?.();
                 this._hideSnapTip();
@@ -250,7 +235,7 @@ export default class MeasurePanel {
             v?.hideRubberBand?.();
             if (raw) {
                 const p = Array.isArray(raw) ? raw : [raw.x, raw.y, raw.z];
-                this._showSnapTip(e, SNAP_CZ[snap?.type] || SNAP_CZ.surface, this._coordsTip(p));
+                this._showSnapTip(e, snapName(snap?.type || 'surface'), this._coordsTip(p));
             } else {
                 this._hideSnapTip();
             }
@@ -262,14 +247,14 @@ export default class MeasurePanel {
             if (last) {
                 v?.showRubberBand?.(last, snap.point);
             }
-            this._showSnapTip(e, SNAP_CZ[snap.type] || SNAP_CZ.surface, last ? this._rubberValue(last, snap.point) : null);
+            this._showSnapTip(e, snapName(snap.type || 'surface'), last ? this._rubberValue(last, snap.point) : null);
         } else {
             v?.hideSnapPreview?.();
             const pt = this.engine.raycastPoint?.(e.clientX, e.clientY);
             if (pt && last) {
-                v?.showRubberBand?.(last, pt); this._showSnapTip(e, SNAP_CZ.surface, this._rubberValue(last, pt));
+                v?.showRubberBand?.(last, pt); this._showSnapTip(e, snapName('surface'), this._rubberValue(last, pt));
             } else if (pt) {
-                this._showSnapTip(e, SNAP_CZ.surface, null); v?.hideRubberBand?.();
+                this._showSnapTip(e, snapName('surface'), null); v?.hideRubberBand?.();
             } else {
                 this._hideSnapTip(); v?.hideRubberBand?.();
             }
@@ -292,7 +277,7 @@ export default class MeasurePanel {
         if (this._mode === 'edge') {
             const edge = this.engine.pickEdgeAt?.(e.clientX, e.clientY);
             if (!edge?.a || !edge?.b) {
-                this._setStatus('Mimo hranu — najeďte přesně na hranu prvku.', 'warn'); return;
+                this._setStatus(tr('viewer3d.common.offEdge'), 'warn'); return;
             }
             this.engine.addMeasurement?.({ type: 'edge', points: [edge.a, edge.b], modelId: this._modelId() });
             v?.hideEdgeHighlight?.();
@@ -305,7 +290,7 @@ export default class MeasurePanel {
         });
         const raw = snap?.point || this.engine.raycastPoint?.(e.clientX, e.clientY);
         if (!raw) {
-            this._setStatus('Mimo geometrii — klikněte na model.', 'warn'); return;
+            this._setStatus(tr('viewer3d.measure.offGeometry'), 'warn'); return;
         }
         const p = Array.isArray(raw) ? raw : [raw.x, raw.y, raw.z];
         if (this._mode === 'point') {
@@ -324,8 +309,13 @@ export default class MeasurePanel {
         } else if (this._mode === 'angle' && this._points.length === 3) {
             this._finish();
         } else {
-            this._setStatus(`Bod ${this._points.length}${this._mode === 'area' ? ' (min. 3, dokončete dvojklikem/Enter)' : ` / ${need}`}.`);
+            this._setStatus(this._progressText(need));
         }
+    }
+
+    _progressText(need = MODES.find(m => m.id === this._mode)?.need) {
+        const n = this._points.length;
+        return this._mode === 'area' ? tr('viewer3d.measure.progressArea', { n }) : tr('viewer3d.measure.progress', { n, need });
     }
 
     _onDbl() {
@@ -374,7 +364,7 @@ export default class MeasurePanel {
         if (this._points.length === 0) {
             this._setStatus('');
         } else {
-            this._setStatus(`Bod ${this._points.length}${this._mode === 'area' ? ' (min. 3)' : ''}.`);
+            this._setStatus(this._progressText());
         }
     }
 
@@ -391,7 +381,7 @@ export default class MeasurePanel {
     _onKeydown(e) {
         if (e.key === 'Escape') {
             if (this._points.length > 0) {
-                this._resetInProgress(); this._setStatus('Měření zrušeno.', 'warn');
+                this._resetInProgress(); this._setStatus(tr('viewer3d.measure.cancelled'), 'warn');
             }
         } else if (e.key === 'Enter') {
             if (this._mode === 'area' && this._points.length >= 3) {

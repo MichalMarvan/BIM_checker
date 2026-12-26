@@ -183,4 +183,64 @@ describe('ifc-alignment-geometric — osa z geometrické vrstvy', () => {
         expect(p[0] > 0).toBe(true);
         expect(Math.abs(p[1]) < p[0]).toBe(true);
     });
+
+    // Second STATION referent at 100 m: `extra` holds the properties of its Pset_Stationing.
+    const withEquation = extra => FIXTURE.replace('(#123)', '(#123,#143)') + `
+#140=IFCPOINTBYDISTANCEEXPRESSION(IFCLENGTHMEASURE(100.),$,$,$,#30);
+#141=IFCAXIS2PLACEMENTLINEAR(#140,$,$);
+#142=IFCLINEARPLACEMENT($,#141,$);
+#143=IFCREFERENT('3bbbbbbbbbbbbbbbbbbbbb',$,'rovnice',$,$,#142,$,.STATION.);
+#151=IFCPROPERTYSET('4bbbbbbbbbbbbbbbbbbbbb',$,'Pset_Stationing',$,(#150,#152));
+#153=IFCRELDEFINESBYPROPERTIES('5bbbbbbbbbbbbbbbbbbbbb',$,$,$,(#143),#151);
+${extra}`;
+    const station = (id, name, value) => `#${id}=IFCPROPERTYSINGLEVALUE('${name}',$,${value},$);`;
+    async function at(step, ...stations) {
+        await mods();
+        const { pointAtStation } = await import('../../assets/js/3d/ifc-engine/alignment/discretize.js');
+        const sampled = sampleAlignment(parseIfcAlignment(idx(step), 110));
+        return stations.map(s => pointAtStation(sampled, s).point[0]);
+    }
+    const close = (actual, expected) => {
+        if (!actual.every((v, i) => Math.abs(v - expected[i]) < 0.01)) {
+            throw new Error(`Expected ${expected} but got ${actual}`);
+        }
+    };
+
+    it('station equation leaves a gap', async () => {
+        const step = withEquation(station(150, 'Station', 'IFCLENGTHMEASURE(1000.)') + station(152, 'IncomingStation', 'IFCLENGTHMEASURE(733.6605)'));
+        close(await at(step, 683.6605, 1000, 1050, 1100), [50, 100, 150, 200]);
+        const { pointAtStation } = await import('../../assets/js/3d/ifc-engine/alignment/discretize.js');
+        expect(pointAtStation(sampleAlignment(parseIfcAlignment(idx(step), 110)), 900)).toBe(null);
+    });
+    it('station equation repeats stations, the first one counts', async () => {
+        const step = withEquation(station(150, 'Station', 'IFCLENGTHMEASURE(600.)') + station(152, 'HasIncreasingStation', 'IFCBOOLEAN(.T.)'));
+        close(await at(step, 650, 700, 610, 633.6605), [16.3395, 66.3395, 110, 0]);
+    });
+    it('stations can decrease along the alignment', async () => {
+        const step = withEquation(station(150, 'Station', 'IFCLENGTHMEASURE(500.)') + station(152, 'HasIncreasingStation', 'IFCBOOLEAN(.F.)'));
+        close(await at(step, 450, 400), [150, 200]);
+    });
+    it('referents that agree with the length change nothing', async () => {
+        await mods();
+        const step = withEquation(station(150, 'Station', 'IFCLENGTHMEASURE(733.6605)') + station(152, 'IncomingStation', 'IFCLENGTHMEASURE(733.6605)'));
+        expect(sampleAlignment(parseIfcAlignment(idx(step), 110)).points.length).toBe(sampleAlignment(parseIfcAlignment(idx(FIXTURE), 110)).points.length);
+    });
+    it('stations and business segments are converted to metres', async () => {
+        await mods();
+        const index = idx(FIXTURE);
+        index._lengthScale = 0.001;
+        expect(Math.abs(parseIfcAlignment(index, 110).staStart - 0.6336605) < 1e-9).toBe(true);
+        const business = idx(`
+#1=IFCALIGNMENT('a',$,'Osa',$,$,$,$,$);
+#2=IFCALIGNMENTHORIZONTAL('b',$,$,$,$,$,$);
+#3=IFCALIGNMENTSEGMENT('c',$,$,$,$,$,$,#4);
+#4=IFCALIGNMENTHORIZONTALSEGMENT($,$,#5,0.,0.,0.,200000.,$,.LINE.);
+#5=IFCCARTESIANPOINT((1000.,0.));
+#6=IFCRELNESTS('d',$,$,$,#1,(#2));
+#7=IFCRELNESTS('e',$,$,$,#2,(#3));`);
+        business._lengthScale = 0.001;
+        const parsed = parseIfcAlignment(business, 1);
+        const { points, stations } = sampleAlignment(parsed);
+        close([parsed.length, points[0][0], points[points.length - 1][0], stations[stations.length - 1]], [200, 1, 201, 200]);
+    });
 });

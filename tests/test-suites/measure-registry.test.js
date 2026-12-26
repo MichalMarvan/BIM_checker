@@ -55,4 +55,10 @@ describe('Measure registry — engine stav měření', () => {
         const d = r.add({ type: 'distance', points: [[0, 0, 0], [1, 0, 0]] });
         expect(r.get(d).coords).toBe(null);
     });
+    it('area whose first three points lie on one line', async () => {
+        const { r } = await make();
+        r.add({ type: 'area', points: [[0, 0, 0], [1, 0, 0], [2, 0, 0], [2, 0, 3], [0, 0, 3]] });
+        r.add({ type: 'area', points: [[0, 5, 0], [2, 5, 0], [2, 5, 2], [1, 5, 1], [0, 5, 2]] });
+        expect(r.list().map(m => m.value.toFixed(6)).join()).toBe('6.000000,3.000000');
+    });
 });

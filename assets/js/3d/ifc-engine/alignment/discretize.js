@@ -15,6 +15,8 @@
 
 import { elevationAt } from './vertical-profile.js';
 
+import { applyStationing } from './stationing.js';
+
 const DEFAULT_CHORD_TOL = 0.05;     // 5 cm chord deviation for curves/spirals
 const MIN_SAMPLES_PER_ELEMENT = 8;  // even short elements get >=8 samples
 const MAX_SAMPLES_PER_ELEMENT = 1000;
@@ -63,7 +65,7 @@ export function sampleAlignment(alignment, opts = {}) {
     }
   }
 
-  return { points, stations, tangents, elementIndex };
+  return applyStationing({ points, stations, tangents, elementIndex }, alignment.stationing || []);
 }
 
 function sampleElement(el, tol, subdivideLines, prevHeading) {
@@ -237,8 +239,8 @@ function sampleSpiral(el, tol, prevHeading = null) {
 }
 
 /**
- * Find point + tangent at a given station along sampled alignment.
- * Linear interpolation between adjacent samples.
+ * Point and tangent at a station of a sampled alignment. Outside the alignment it is the nearer end;
+ * a station that a station equation skips has no point. A repeated station means its first occurrence.
  *
  * @param {ReturnType<typeof sampleAlignment>} sampled
  * @param {number} station
@@ -247,25 +249,28 @@ function sampleSpiral(el, tol, prevHeading = null) {
 export function pointAtStation(sampled, station) {
   const { points, stations, tangents } = sampled;
   if (points.length === 0) return null;
-  if (station <= stations[0]) {
-    return { point: [...points[0]], tangent: [...tangents[0]] };
+  const { min, max } = stationRange(sampled);
+  const wanted = Math.min(Math.max(station, min), max);
+  for (let i = 1; i < stations.length; i++) {
+    const from = stations[i - 1], to = stations[i];
+    if ((wanted - from) * (wanted - to) > 0) continue;
+    const a = points[i - 1], b = points[i];
+    if (a.every((v, k) => v === b[k])) continue;
+    const t = (wanted - from) / (to - from);
+    const mix = (p, q) => p.map((v, k) => v + t * (q[k] - v));
+    return { point: mix(a, b), tangent: mix(tangents[i - 1], tangents[i]) };
   }
-  if (station >= stations[stations.length - 1]) {
-    return { point: [...points[points.length - 1]], tangent: [...tangents[tangents.length - 1]] };
+  const exact = stations.indexOf(wanted);
+  if (exact >= 0) return { point: [...points[exact]], tangent: [...tangents[exact]] };
+  return null;
+}
+
+/** Lowest and highest station of a sampled alignment; station equations can put them anywhere on it. */
+export function stationRange({ stations }) {
+  let min = Infinity, max = -Infinity;
+  for (const s of stations) {
+    if (s < min) min = s;
+    if (s > max) max = s;
   }
-  // Binary search
-  let lo = 0, hi = stations.length - 1;
-  while (hi - lo > 1) {
-    const mid = (lo + hi) >> 1;
-    if (stations[mid] <= station) lo = mid;
-    else hi = mid;
-  }
-  const range = stations[hi] - stations[lo];
-  const t = range > 0 ? (station - stations[lo]) / range : 0;
-  const a = points[lo], b = points[hi];
-  const ta = tangents[lo], tb = tangents[hi];
-  return {
-    point: [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])],
-    tangent: [ta[0] + t * (tb[0] - ta[0]), ta[1] + t * (tb[1] - ta[1]), ta[2] + t * (tb[2] - ta[2])],
-  };
+  return stations.length ? { min, max } : { min: 0, max: 0 };
 }

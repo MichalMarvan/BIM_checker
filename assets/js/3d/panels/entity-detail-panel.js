@@ -1,6 +1,8 @@
 // Full properties of the currently selected entity (or first of N).
 // Layout: card-style sections — Identity / Atributy / per-PSet (collapsible).
 
+import { tr } from '../i18n.js';
+
 export default class EntityDetailPanel {
   constructor({ engine, host, titleEl, ctx }) {
     this.engine = engine;
@@ -21,11 +23,11 @@ export default class EntityDetailPanel {
   _render() {
     const sel = this.engine.getSelectedEntities?.() || this.ctx.selection || [];
     if (sel.length === 0) {
-      this.titleEl.textContent = 'Detail prvku';
+      this.titleEl.textContent = tr('viewer3d.detail.title');
       this.host.innerHTML = `
         <div class="v3d-panel__empty">
           <div class="v3d-panel__empty-icon">👆</div>
-          <p>Žádný vybraný prvek.<br>Klikněte na prvek ve scéně.</p>
+          <p>${tr('viewer3d.detail.empty')}</p>
         </div>`;
       return;
     }
@@ -34,7 +36,7 @@ export default class EntityDetailPanel {
     const props = this.engine.getProperties?.(first.modelId, first.expressId);
     const related = this.engine.getRelatedData?.(first.modelId, first.expressId) || {};
     const quantities = this.engine.getQuantities?.(first.modelId, first.expressId) || { ifc: [] };
-    this.titleEl.textContent = sel.length > 1 ? `Detail (${sel.length})` : 'Detail prvku';
+    this.titleEl.textContent = sel.length > 1 ? `${tr('viewer3d.entity.detail')} (${sel.length})` : tr('viewer3d.detail.title');
 
     const ifcType = meta.ifcType || props?.category || '?';
     const name = meta.name || props?.name || '—';
@@ -45,7 +47,7 @@ export default class EntityDetailPanel {
 
     // Engine without property support → degrade with a warn note.
     if (typeof this.engine.getProperties !== 'function') {
-      blocks.push('<div class="v3d-panel__msg v3d-panel__msg--warn">Engine neposkytuje vlastnosti prvků — zobrazuje se jen identita.</div>');
+      blocks.push(`<div class="v3d-panel__msg v3d-panel__msg--warn">${tr('viewer3d.detail.identityOnly')}</div>`);
     }
 
     // ── Identity ─────────────────────────────────────────────────────────
@@ -56,8 +58,8 @@ export default class EntityDetailPanel {
           <span class="v3d-ent-card__title">${escapeHtml(ifcType)}</span>
         </header>
         <div class="v3d-ent-card__body">
-          ${row('Jméno', name)}
-          ${row('IFC soubor', modelName || first.modelId, { full: true })}
+          ${row(tr('viewer3d.detail.name'), name)}
+          ${row(tr('viewer3d.detail.file'), modelName || first.modelId, { full: true })}
           ${row('Express ID', String(first.expressId), { code: true })}
           ${guid ? row('GUID', guid, { code: true, full: true }) : ''}
           ${modelName ? row('Model ID', first.modelId, { code: true, mute: true }) : ''}
@@ -73,7 +75,7 @@ export default class EntityDetailPanel {
         <section class="v3d-ent-card">
           <header class="v3d-ent-card__head">
             <span class="v3d-ent-card__icon" aria-hidden="true">≡</span>
-            <span class="v3d-ent-card__title">Atributy</span>
+            <span class="v3d-ent-card__title">${tr('viewer3d.detail.attributes')}</span>
             <span class="v3d-ent-card__count">${attrs.length}</span>
           </header>
           <div class="v3d-ent-card__body">
@@ -90,7 +92,7 @@ export default class EntityDetailPanel {
         <section class="v3d-ent-card">
           <header class="v3d-ent-card__head">
             <span class="v3d-ent-card__icon" aria-hidden="true">∑</span>
-            <span class="v3d-ent-card__title">QTO / množství</span>
+            <span class="v3d-ent-card__title">${tr('viewer3d.detail.quantities')}</span>
             <span class="v3d-ent-card__count">${ifcQuantities.length}</span>
           </header>
           <div class="v3d-ent-card__body">
@@ -108,7 +110,7 @@ export default class EntityDetailPanel {
         <section class="v3d-ent-card">
           <header class="v3d-ent-card__head">
             <span class="v3d-ent-card__icon" aria-hidden="true">◩</span>
-            <span class="v3d-ent-card__title">Materiály</span>
+            <span class="v3d-ent-card__title">${tr('viewer3d.detail.materials')}</span>
             <span class="v3d-ent-card__count">${materials.length}</span>
           </header>
           <div class="v3d-ent-card__body">${rowsHtml}</div>
@@ -123,11 +125,11 @@ export default class EntityDetailPanel {
         <section class="v3d-ent-card">
           <header class="v3d-ent-card__head">
             <span class="v3d-ent-card__icon" aria-hidden="true">⌗</span>
-            <span class="v3d-ent-card__title">Klasifikace</span>
+            <span class="v3d-ent-card__title">${tr('viewer3d.detail.classification')}</span>
             <span class="v3d-ent-card__count">${classifications.length}</span>
           </header>
           <div class="v3d-ent-card__body">
-            ${classifications.map(c => row(c.system || 'Klasifikace', formatClassification(c), { full: true })).join('')}
+            ${classifications.map(c => row(c.system || tr('viewer3d.detail.classification'), formatClassification(c), { full: true })).join('')}
           </div>
         </section>
       `);
@@ -137,7 +139,7 @@ export default class EntityDetailPanel {
     for (const ps of (props?.propertySets || [])) {
       const collapsed = this._collapsed.has(ps.name);
       const rowsHtml = (ps.properties || []).length === 0
-        ? '<p class="v3d-ent-card__empty">Prázdný PSet</p>'
+        ? `<p class="v3d-ent-card__empty">${tr('viewer3d.detail.emptyPset')}</p>`
         : ps.properties.map(p => row(p.name, formatValue(p.value))).join('');
       blocks.push(`
         <section class="v3d-ent-card v3d-ent-card--collapsible ${collapsed ? 'is-collapsed' : ''}" data-pset="${escapeAttr(ps.name)}">
@@ -156,13 +158,13 @@ export default class EntityDetailPanel {
       const collapseKey = `type:${ps.typeId}:${ps.name}`;
       const collapsed = this._collapsed.has(collapseKey);
       const rowsHtml = (ps.properties || []).length === 0
-        ? '<p class="v3d-ent-card__empty">Prázdný typový PSet</p>'
+        ? `<p class="v3d-ent-card__empty">${tr('viewer3d.detail.emptyTypePset')}</p>`
         : ps.properties.map(p => row(p.name, formatValue(p.value))).join('');
       blocks.push(`
         <section class="v3d-ent-card v3d-ent-card--collapsible ${collapsed ? 'is-collapsed' : ''}" data-pset="${escapeAttr(collapseKey)}">
           <header class="v3d-ent-card__head v3d-ent-card__head--clickable" data-toggle>
             <svg class="v3d-ent-card__chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
-            <span class="v3d-ent-card__title">Typ: ${escapeHtml(ps.name)}</span>
+            <span class="v3d-ent-card__title">${tr('viewer3d.detail.type')}: ${escapeHtml(ps.name)}</span>
             <span class="v3d-ent-card__count">${ps.properties?.length || 0}</span>
           </header>
           <div class="v3d-ent-card__body">
@@ -174,7 +176,7 @@ export default class EntityDetailPanel {
     }
 
     if (props && (props.propertySets || []).length === 0 && (related.typePropertySets || []).length === 0) {
-      blocks.push('<p class="v3d-panel__hint">Prvek nemá žádné property sety.</p>');
+      blocks.push(`<p class="v3d-panel__hint">${tr('viewer3d.detail.noPsets')}</p>`);
     }
 
     // ── Multi-select tail ───────────────────────────────────────────────
@@ -183,7 +185,7 @@ export default class EntityDetailPanel {
         <section class="v3d-ent-card">
           <header class="v3d-ent-card__head">
             <span class="v3d-ent-card__icon" aria-hidden="true">∷</span>
-            <span class="v3d-ent-card__title">Další vybrané</span>
+            <span class="v3d-ent-card__title">${tr('viewer3d.detail.others')}</span>
             <span class="v3d-ent-card__count">${sel.length - 1}</span>
           </header>
           <div class="v3d-ent-card__body v3d-ent-card__body--tight">
@@ -193,7 +195,7 @@ export default class EntityDetailPanel {
                 <span class="v3d-ent-row__val v3d-ent-row__val--code">#${s.expressId}</span>
               </div>
             `).join('')}
-            ${sel.length > 21 ? `<p class="v3d-ent-card__empty">…a dalších ${sel.length - 21}</p>` : ''}
+            ${sel.length > 21 ? `<p class="v3d-ent-card__empty">${tr('viewer3d.detail.more', { n: sel.length - 21 })}</p>` : ''}
           </div>
         </section>
       `);
@@ -272,35 +274,35 @@ function formatClassification(c) {
 function materialRows(material) {
   const rows = [];
   if (material.layers && material.layers.length > 0) {
-    rows.push(row(material.name || material.type, `${material.layers.length} vrstev`, { full: true }));
+    rows.push(row(material.name || material.type, tr('viewer3d.detail.layers', { n: material.layers.length }), { full: true }));
     for (const layer of material.layers) {
-      rows.push(row(layer.name || 'Vrstva', formatMaterialPart(layer), { full: true }));
+      rows.push(row(layer.name || tr('viewer3d.detail.layer'), formatMaterialPart(layer), { full: true }));
     }
     return rows;
   }
   if (material.constituents && material.constituents.length > 0) {
-    rows.push(row(material.name || material.type, `${material.constituents.length} složek`, { full: true }));
+    rows.push(row(material.name || material.type, tr('viewer3d.detail.constituents', { n: material.constituents.length }), { full: true }));
     for (const part of material.constituents) {
-      rows.push(row(part.name || 'Složka', formatMaterialPart(part), { full: true }));
+      rows.push(row(part.name || tr('viewer3d.detail.constituent'), formatMaterialPart(part), { full: true }));
     }
     return rows;
   }
   if (material.profiles && material.profiles.length > 0) {
-    rows.push(row(material.name || material.type, `${material.profiles.length} profilů`, { full: true }));
+    rows.push(row(material.name || material.type, tr('viewer3d.detail.profiles', { n: material.profiles.length }), { full: true }));
     for (const profile of material.profiles) {
-      rows.push(row(profile.name || 'Profil', formatMaterialPart(profile), { full: true }));
+      rows.push(row(profile.name || tr('viewer3d.detail.profile'), formatMaterialPart(profile), { full: true }));
     }
     return rows;
   }
-  rows.push(row(material.type || 'Materiál', material.name || '—', { full: true }));
+  rows.push(row(material.type || tr('viewer3d.detail.material'), material.name || '—', { full: true }));
   return rows;
 }
 
 function formatMaterialPart(part) {
   const parts = [];
   if (part.materialName && part.materialName !== part.name) parts.push(part.materialName);
-  if (part.thickness !== null && part.thickness !== undefined) parts.push(`${part.thickness} tl.`);
-  if (part.fraction !== null && part.fraction !== undefined) parts.push(`${part.fraction} podíl`);
+  if (part.thickness !== null && part.thickness !== undefined) parts.push(tr('viewer3d.detail.thickness', { value: part.thickness }));
+  if (part.fraction !== null && part.fraction !== undefined) parts.push(tr('viewer3d.detail.fraction', { value: part.fraction }));
   if (part.category) parts.push(part.category);
   return parts.join(' · ') || part.name || '—';
 }

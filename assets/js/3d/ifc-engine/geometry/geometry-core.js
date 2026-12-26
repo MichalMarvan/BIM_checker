@@ -25,11 +25,9 @@ import {
   revolvedAreaSolidToGeometry,
   sweptDiskSolidToGeometry,
   resolveMappedItem,
-  tryExtrudedDifference2D,
 } from './mesh-types.js';
 import { sectionedSolidHorizontalToGeometry } from './sectioned-solid.js';
-import { tryHalfSpaceDifference } from './halfspace-clip.js';
-import { tryBooleanDifference } from './boolean-extra.js';
+import { booleanRoot, cutOpenings, evaluateBoolean, openingsOf } from './boolean-tree.js';
 import { fixedReferenceSweptAreaSolidToGeometry, triangulatedIrregularNetworkToGeometry } from './swept-extra.js';
 import { advancedBrepToGeometry, faceBasedSurfaceModelToGeometry, csgPrimitiveToGeometry } from './advanced-brep.js';
 import { parseRef, parseRefList } from './step-helpers.js';
@@ -46,7 +44,7 @@ import { parseRef, parseRefList } from './step-helpers.js';
  *
  * @returns {THREE.BufferGeometry | null}
  */
-function buildLeafGeometry(entityIndex, itemExpressId, useCache = false) {
+function buildLeafGeometry(entityIndex, itemExpressId, useCache = false, build = buildLeafGeometryUncached) {
   if (useCache) {
     let cache = entityIndex._leafGeomCache;
     if (!cache) cache = entityIndex._leafGeomCache = new Map();
@@ -58,12 +56,12 @@ function buildLeafGeometry(entityIndex, itemExpressId, useCache = false) {
       // the buffers later — there every instance needs its own copy.
       return entityIndex._shareLeafGeometry ? cached : cached.clone();
     }
-    const geom = buildLeafGeometryUncached(entityIndex, itemExpressId);
+    const geom = build(entityIndex, itemExpressId);
     if (geom) geom.userData.leafId = itemExpressId;
     cache.set(itemExpressId, geom);
     return geom;
   }
-  return buildLeafGeometryUncached(entityIndex, itemExpressId);
+  return build(entityIndex, itemExpressId);
 }
 
 function buildLeafGeometryUncached(entityIndex, itemExpressId) {
@@ -95,6 +93,9 @@ function buildLeafGeometryUncached(entityIndex, itemExpressId) {
     case 'IFCFACEBASEDSURFACEMODEL':
       return faceBasedSurfaceModelToGeometry(entityIndex, itemExpressId);
     case 'IFCCSGSOLID':
+      return booleanRoot(entityIndex, itemExpressId)
+        ? evaluateBoolean(entityIndex, itemExpressId, buildLeafGeometryUncached)?.geometry || null
+        : csgPrimitiveToGeometry(entityIndex, itemExpressId);
     case 'IFCBLOCK':
     case 'IFCRIGHTCIRCULARCYLINDER':
     case 'IFCSPHERE':
@@ -108,16 +109,17 @@ function buildLeafGeometryUncached(entityIndex, itemExpressId) {
 
 /**
  * Resolve the "FirstOperand" of a Boolean result entity to a leaf id.
- * Recursively unwraps nested booleans — Phase 2 ignores the SecondOperand
- * (subtraction / intersection), so openings appear filled but the body is visible.
+ * Recursively unwraps nested booleans. Last resort for operands no boolean
+ * path can evaluate: the body is visible, only not cut.
  */
 function unwrapBooleanFirstOperand(entityIndex, expressId, visited = new Set()) {
   if (visited.has(expressId)) return null;
   visited.add(expressId);
   const e = entityIndex.byExpressId(expressId);
   if (!e) return null;
-  if (e.type !== 'IFCBOOLEANRESULT' && e.type !== 'IFCBOOLEANCLIPPINGRESULT') return expressId;
-  const parts = splitParams(e.params);
+  const root = booleanRoot(entityIndex, expressId);
+  if (!root) return expressId;
+  const parts = splitParams(entityIndex.byExpressId(root).params);
   // (Operator, FirstOperand, SecondOperand)
   const firstId = parseRef(parts[1]);
   if (!firstId) return null;
@@ -163,45 +165,35 @@ function expandItems(entityIndex, itemRefs, parentMatrix, out, diagnostics, dept
       continue;
     }
 
-    // IFCBOOLEANRESULT / IFCBOOLEANCLIPPINGRESULT — try the 2D-pattern CSG path
-    // for (.DIFFERENCE., Extruded, Extruded). Covers Tekla plate-with-bolt-hole
-    // and similar coplanar subtractions. Falls back to FirstOperand-only when
-    // the operands don't fit the pattern.
-    if (item.type === 'IFCBOOLEANRESULT' || item.type === 'IFCBOOLEANCLIPPINGRESULT') {
-      const parts = splitParams(item.params);
-      const operator = (parts[0] || '').trim();
-      const firstId = parseRef(parts[1]);
-      const secondId = parseRef(parts[2]);
-      if (operator === '.DIFFERENCE.' && firstId && secondId) {
-        const csgGeom = tryExtrudedDifference2D(entityIndex, firstId, secondId)
-          || tryHalfSpaceDifference(entityIndex, firstId, secondId, buildLeafGeometryUncached)
-          || tryBooleanDifference(entityIndex, firstId, secondId, buildLeafGeometryUncached);
-        if (csgGeom) {
-          diagnostics.exactBooleanDifferenceCount += 1;
-          csgGeom.computeBoundingBox();
-          const color = entityIndex._styleIndex?.get(itemRef);
-          // Carry parentMatrix on the item so viewer-core composes it with
-          // mesh.matrix instead of baking into the vertex buffer; this keeps
-          // the float32 buffer small even when parentMatrix has huge
-          // translation (e.g. IfcMappedItem placing a profile at absolute
-          // world coords).
-          out.push({
-            bufferGeometry: csgGeom,
-            bbox: csgGeom.boundingBox,
-            color,
-            parentMatrix: parentMatrix.equals(_IDENTITY) ? null : parentMatrix.clone(),
-          });
-          continue;
-        }
+    if (booleanRoot(entityIndex, itemRef)) {
+      let empty = false;
+      const csgGeom = buildLeafGeometry(entityIndex, itemRef, inMapped, () => {
+        const result = evaluateBoolean(entityIndex, itemRef, buildLeafGeometryUncached);
+        empty = !!result && !result.geometry;
+        return result?.geometry || null;
+      });
+      if (empty) continue;
+      if (csgGeom) {
+        diagnostics.exactBooleanDifferenceCount += 1;
+        csgGeom.computeBoundingBox();
+        // parentMatrix travels with the item instead of being baked into the
+        // vertex buffer, which keeps Float32 positions small even when the
+        // map places the shape at absolute world coordinates.
+        out.push({
+          bufferGeometry: csgGeom,
+          bbox: csgGeom.boundingBox,
+          color: entityIndex._styleIndex?.get(itemRef),
+          parentMatrix: parentMatrix.equals(_IDENTITY) ? null : parentMatrix.clone(),
+        });
+        continue;
       }
       const leafId = unwrapBooleanFirstOperand(entityIndex, itemRef);
       if (!leafId) {
         diagnostics.unsupportedRepresentationTypes.add(item.type);
         continue;
       }
-      // General IFC CSG is not evaluated yet. Keeping FirstOperand makes the
-      // element visible, but openings/intersections can be geometrically
-      // approximate; surface that fact to callers instead of hiding it.
+      // Keeping FirstOperand makes the element visible but only approximate;
+      // surface that fact to callers instead of hiding it.
       diagnostics.fallbackGeometryCount += 1;
       expandItems(entityIndex, [leafId], parentMatrix, out, diagnostics, depth + 1, inMapped);
       continue;
@@ -241,6 +233,18 @@ const _IDENTITY = new THREE.Matrix4();
  * @returns {{ matrix: THREE.Matrix4, items: Array<{ bufferGeometry, bbox, color }>, diagnostics: object } | null}
  */
 export function buildEntityGeometry(entityIndex, productExpressId) {
+  const built = buildUncutGeometry(entityIndex, productExpressId);
+  if (built?.items.length) {
+    const openings = openingsOf(entityIndex, productExpressId)
+      .map(id => buildUncutGeometry(entityIndex, id, true))
+      .filter(Boolean);
+    if (openings.length) cutOpenings(built, openings);
+  }
+  return built;
+}
+
+/** `asOpening` skips 'Reference' bodies: those are already cut out of the element. */
+function buildUncutGeometry(entityIndex, productExpressId, asOpening = false) {
   const entity = entityIndex.byExpressId(productExpressId);
   if (!entity) return null;
 
@@ -275,6 +279,7 @@ export function buildEntityGeometry(entityIndex, productExpressId) {
     const repTypeRaw = sParts[2] || '';
     if (/'Axis'|'FootPrint'|'Box'|'Annotation'|'Profile'/.test(repIdRaw)) continue;
     if (/'BoundingBox'|'Curve2D'|'Point'/.test(repTypeRaw)) continue;
+    if (asOpening && repIdRaw.includes("'Reference'")) continue;
     // Mixed-unit merged files: remember which context this product draws in
     // (first body rep wins — a product's reps share their source context).
     if (ctxScale === null && entityIndex._ctxScaleMap) {

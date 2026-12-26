@@ -23,6 +23,10 @@ import { splitParams } from '../parser/step-parser.js';
 import { parseRef, parseRefList, parseWrappedNum } from '../geometry/step-helpers.js';
 import { extractEntityName } from '../parser/entity-name.js';
 import { getCurveEval } from './curve-evaluator.js';
+import { sampleAlignment } from './discretize.js';
+import { applyStationing, readStationing } from './stationing.js';
+
+const CHORD_TOLERANCE = 0.05; // m
 
 function unquoteString(raw) {
   if (!raw || raw === '$' || raw === '*') return null;
@@ -261,26 +265,34 @@ export function parseIfcAlignment(entityIndex, alignmentExpressId) {
   // (fallback 'FootPrint'/IfcCompositeCurve) — preferovaná pro vykreslení,
   // nese i niveletu. Zkouší se i bez business horizontály. Když je geometrie
   // jen 2D (FootPrint bez gradient curve), výšky dodá business niveleta.
-  const geo = evaluateGeometricAxis(entityIndex, align, nests, alignmentExpressId, businessVertical);
+  const stationing = readStationing(entityIndex, directChildren);
+  const geo = evaluateGeometricAxis(entityIndex, align, businessVertical);
   if (geo) {
+    const presampled = applyStationing(geo.presampled, stationing);
     return {
       name,
       length: geo.length,
-      staStart: geo.staStart,
+      staStart: presampled.stations[0] || 0,
       elements,
-      presampled: geo.presampled,
+      presampled,
       verticalProfile: (geo.is3D || geo.usedBusinessVertical)
         ? { source: geo.is3D ? 'ifc-gradient-curve' : 'ifc-business', entries: [] }
         : null,
     };
   }
 
+  const scale = entityIndex._lengthScale || 1;
+  const verticalProfile = businessVertical ? { source: 'ifc-business', entries: [], zAt: businessVertical } : null;
+  const presampled = elements.length
+    ? applyStationing(toMetres(sampleAlignment({ elements, verticalProfile }, { chordTol: CHORD_TOLERANCE / scale }), scale), stationing)
+    : null;
   return {
     name,
-    length: cumStation,
-    staStart: 0,
+    length: cumStation * scale,
+    staStart: presampled?.stations[0] || 0,
     elements,
-    verticalProfile: businessVertical ? { source: 'ifc-business', entries: [], zAt: businessVertical } : null,
+    presampled,
+    verticalProfile,
   };
 }
 
@@ -375,74 +387,28 @@ function findAxisCurveId(entityIndex, alignEntity) {
   return fallback;
 }
 
-/**
- * Staničení z referentu: Pset_Stationing.Station − DistanceAlong placementu.
- * Staniční rovnice (víc STATION referentů) zatím nepodporujeme — warn.
- */
-function findStationOffset(entityIndex, nests, alignmentExpressId) {
-  const children = nests.get(alignmentExpressId) || [];
-  const stations = [];
-  for (const cid of children) {
-    const ref = entityIndex.byExpressId(cid);
-    if (!ref || ref.type !== 'IFCREFERENT') continue;
-    const rp = splitParams(ref.params);
-    if (parseEnum(rp[7]) !== 'STATION') continue;
-    // DistanceAlong z IfcLinearPlacement → IfcAxis2PlacementLinear → PBDE
-    let distAlong = 0;
-    const lp = entityIndex.byExpressId(parseRef(rp[5]));
-    if (lp && lp.type === 'IFCLINEARPLACEMENT') {
-      const rel = entityIndex.byExpressId(parseRef(splitParams(lp.params)[1]));
-      if (rel && rel.type === 'IFCAXIS2PLACEMENTLINEAR') {
-        const pbde = entityIndex.byExpressId(parseRef(splitParams(rel.params)[0]));
-        if (pbde && pbde.type === 'IFCPOINTBYDISTANCEEXPRESSION') {
-          const d = parseWrappedNum(splitParams(pbde.params)[0]);
-          if (d) distAlong = d.value;
-        }
-      }
-    }
-    // Station z Pset_Stationing
-    for (const rel of entityIndex.byType('IfcRelDefinesByProperties')) {
-      const relParts = splitParams(rel.params);
-      if (!parseRefList(relParts[4]).includes(cid)) continue;
-      const pset = entityIndex.byExpressId(parseRef(relParts[5]));
-      if (!pset || pset.type !== 'IFCPROPERTYSET') continue;
-      const psetParts = splitParams(pset.params);
-      if (unquoteString(psetParts[2]) !== 'Pset_Stationing') continue;
-      for (const pid of parseRefList(psetParts[4])) {
-        const prop = entityIndex.byExpressId(pid);
-        if (!prop || prop.type !== 'IFCPROPERTYSINGLEVALUE') continue;
-        const propParts = splitParams(prop.params);
-        if (unquoteString(propParts[0]) !== 'Station') continue;
-        const v = parseWrappedNum(propParts[2]);
-        if (v) stations.push(v.value - distAlong);
-      }
-    }
-  }
-  if (stations.length > 1) {
-    console.warn(`[ifc-alignment] ${stations.length} STATION referentů — staniční rovnice zatím nepodporovány, používám první`);
-  }
-  return stations.length > 0 ? stations[0] : 0;
-}
-
-function evaluateGeometricAxis(entityIndex, alignEntity, nests, alignmentExpressId, businessVertical = null) {
+function evaluateGeometricAxis(entityIndex, alignEntity, businessVertical = null) {
   const curveId = findAxisCurveId(entityIndex, alignEntity);
   if (!curveId) return null;
   const ce = getCurveEval(entityIndex, curveId);
   if (!ce) return null;
   const scale = entityIndex._lengthScale || 1;
-  const staStart = findStationOffset(entityIndex, nests, alignmentExpressId);
   const presampled = ce.sample(1.0);
   // 2D půdorys (FootPrint bez gradient curve) + business niveleta → výšky
-  // z business vrstvy (staničení = raw distAlong před scale/staStart posunem).
+  // z business vrstvy (staničení = vzdálenost po ose v jednotkách souboru).
   const usedBusinessVertical = !ce.is3D && !!businessVertical;
   if (usedBusinessVertical) {
     for (let i = 0; i < presampled.points.length; i++) {
       presampled.points[i][2] = businessVertical(presampled.stations[i]);
     }
   }
-  for (const p of presampled.points) { p[0] *= scale; p[1] *= scale; p[2] *= scale; }
-  for (let i = 0; i < presampled.stations.length; i++) {
-    presampled.stations[i] = presampled.stations[i] * scale + staStart;
-  }
-  return { presampled, length: ce.length * scale, staStart, is3D: ce.is3D, usedBusinessVertical };
+  return { presampled: toMetres(presampled, scale), length: ce.length * scale, is3D: ce.is3D, usedBusinessVertical };
+}
+
+function toMetres(sampled, scale) {
+  return {
+    ...sampled,
+    points: sampled.points.map(p => p.map(v => v * scale)),
+    stations: sampled.stations.map(s => s * scale),
+  };
 }

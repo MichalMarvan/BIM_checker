@@ -10,7 +10,7 @@
 //              units: { linearUnit, toMeters, dirToRadians }, suggestSwapXY }
 //     každá osa nově má `verticalProfile` (nullable, z vertical-profile.js)
 //     a `hasProfile: boolean`.
-//   warnings = pole česky formulovaných stringů.
+//   warnings = [{ key, params }], klíče překladů; chyby mají stejné key/params.
 //
 // Souřadnicová konvence:
 //   LandXML defaultně píše (Northing, Easting) — česká zeměměřická praxe ale
@@ -29,7 +29,7 @@ const GAP_SNAP = 0.001; // 1 mm — mezery/překryvy pod tuto hranici přichytit
  * Parsuje LandXML text → { alignments, warnings, meta }.
  * @param {string} xmlText
  * @param {{ swapXY?: boolean }} [opts]
- * @returns {{ alignments: Array, warnings: string[], meta: object }}
+ * @returns {{ alignments: Array, warnings: Array<{key: string, params?: object}>, meta: object }}
  */
 export function parseLandXmlAlignments(xmlText, opts = {}) {
   const swapXY = !!opts.swapXY;
@@ -38,7 +38,7 @@ export function parseLandXmlAlignments(xmlText, opts = {}) {
   // (1) Detekce formátu — před parsováním XML kvůli IFC (STEP) textu.
   const trimmed = (xmlText || '').replace(/^﻿/, '').trimStart();
   if (trimmed.startsWith('ISO-10303-21')) {
-    throw new Error('Toto je IFC (STEP), ne LandXML — použijte tlačítko Z IFC.');
+    throw Object.assign(new Error('This is IFC (STEP), not LandXML'), { key: 'viewer3d.landxml.isIfc' });
   }
 
   const doc = new DOMParser().parseFromString(xmlText, 'application/xml');
@@ -49,7 +49,7 @@ export function parseLandXmlAlignments(xmlText, opts = {}) {
 
   const root = doc.documentElement;
   if (!root) {
-    throw new Error('Prázdný nebo neplatný XML dokument.');
+    throw Object.assign(new Error('Empty or invalid XML document'), { key: 'viewer3d.landxml.invalid' });
   }
   const rootLocal = localName(root);
   const ns = (root.namespaceURI || '').toLowerCase();
@@ -57,12 +57,12 @@ export function parseLandXmlAlignments(xmlText, opts = {}) {
 
   // OKSTRA (německý dopravní formát) — namespace nebo root.
   if (ns.includes('okstra') || rootLower.includes('okstra')) {
-    throw new Error('OKSTRA (německý formát) není podporován.');
+    throw Object.assign(new Error('OKSTRA is not supported'), { key: 'viewer3d.landxml.okstra' });
   }
 
   // Podporujeme jen LandXML a HeXML (LandXML sémantika alignmentů).
   if (rootLocal !== 'LandXML' && rootLocal !== 'HeXML') {
-    throw new Error(`Neznámý kořenový element „${rootLocal}“ — očekáván LandXML nebo HeXML.`);
+    throw Object.assign(new Error(`Unknown root element ${rootLocal}`), { key: 'viewer3d.landxml.root', params: { root: rootLocal } });
   }
 
   // Flavor: inframodel (namespace buildingsmart.fi/inframodel nebo FeatureDictionary).
@@ -80,7 +80,7 @@ export function parseLandXmlAlignments(xmlText, opts = {}) {
   }
   if (ns.includes('inframodel') || hasInframodelDict) {
     flavor = 'inframodel';
-    warnings.push('InfraModel — výškové oblouky kruhové, úhly v gonech.');
+    warnings.push({ key: 'viewer3d.landxml.inframodel' });
   }
 
   const version = root.getAttribute('version') || null;
@@ -123,7 +123,7 @@ export function parseLandXmlAlignments(xmlText, opts = {}) {
         if (prevEnd && e.start) {
           const gap = Math.hypot(e.start[0] - prevEnd[0], e.start[1] - prevEnd[1]);
           if (gap > GAP_SNAP) {
-            warnings.push(`Mezera mezi prvky osy „${name}“ na staničení ${cumStation.toFixed(2)}: ${(gap * 1000).toFixed(1)} mm.`);
+            warnings.push({ key: 'viewer3d.landxml.gap', params: { name, station: cumStation.toFixed(2), gap: (gap * 1000).toFixed(1) } });
           } else if (gap > 0) {
             // přichytit — začátek prvku na konec předchozího
             e.start = prevEnd.slice();
@@ -148,6 +148,7 @@ export function parseLandXmlAlignments(xmlText, opts = {}) {
       elements,
       verticalProfile: profileResult,
       hasProfile: profileResult !== null,
+      stationing: parseStationing(aNode, staStart, toMeters),
     });
   }
 
@@ -193,12 +194,12 @@ function parseUnits(doc, warnings) {
   const lu = linearUnit.toLowerCase();
   if (lu === 'foot' || lu === 'feet') {
     result.toMeters = 0.3048;
-    warnings.push('Jednotky v anglosaských stopách (foot) — převedeno na metry.');
+    warnings.push({ key: 'viewer3d.landxml.foot' });
   } else if (lu === 'ussurveyfoot' || lu === 'us survey foot') {
     result.toMeters = 1200 / 3937;
-    warnings.push('Jednotky v US survey stopách (USSurveyFoot) — převedeno na metry.');
+    warnings.push({ key: 'viewer3d.landxml.surveyFoot' });
   } else if (lu !== 'meter' && lu !== 'metre') {
-    warnings.push(`Neznámá délková jednotka „${linearUnit}“ — předpokládám metry.`);
+    warnings.push({ key: 'viewer3d.landxml.lengthUnit', params: { unit: linearUnit } });
   }
   result.linearUnit = linearUnit;
 
@@ -207,12 +208,12 @@ function parseUnits(doc, warnings) {
   const du = dirUnit.toLowerCase();
   if (du === 'decimal degrees' || du === 'degrees' || du === 'degree') {
     result.dirToRadians = Math.PI / 180;
-    warnings.push('Úhlové jednotky ve stupních — převedeno na radiány.');
+    warnings.push({ key: 'viewer3d.landxml.degrees' });
   } else if (du === 'grads' || du === 'grad' || du === 'gon' || du === 'gons' || du === 'gradians') {
     result.dirToRadians = Math.PI / 200;
-    warnings.push('Úhlové jednotky v gonech (grads) — převedeno na radiány.');
+    warnings.push({ key: 'viewer3d.landxml.gons' });
   } else if (du !== 'radians' && du !== 'radian') {
-    warnings.push(`Neznámá úhlová jednotka „${dirUnit}“ — předpokládám radiány.`);
+    warnings.push({ key: 'viewer3d.landxml.angleUnit', params: { unit: dirUnit } });
   }
 
   return result;
@@ -279,7 +280,7 @@ function parseCurve(node, station, swapXY, toMeters, warnings) {
   if (attrRadius > 0 && geomRadius > 0) {
     const rel = Math.abs(attrRadius - geomRadius) / geomRadius;
     if (rel > 0.001) {
-      warnings.push(`Poloměr oblouku (staničení ${station.toFixed(2)}): atribut ${attrRadius.toFixed(3)} m se liší od geometrie ${geomRadius.toFixed(3)} m o ${(rel * 100).toFixed(2)} %.`);
+      warnings.push({ key: 'viewer3d.landxml.radius', params: { station: station.toFixed(2), attribute: attrRadius.toFixed(3), geometry: geomRadius.toFixed(3), percent: (rel * 100).toFixed(2) } });
     }
   } else if (attrRadius > 0 && geomRadius <= 0) {
     radius = attrRadius;
@@ -299,7 +300,7 @@ function parseCurve(node, station, swapXY, toMeters, warnings) {
     const ey = end[1] - center[1];
     const cross = sx * ey - sy * ex;
     rotation = cross > 0 ? 'ccw' : 'cw';
-    warnings.push(`Chybějící rot u oblouku (staničení ${station.toFixed(2)}) — dopočítáno z geometrie: ${rotation}.`);
+    warnings.push({ key: 'viewer3d.landxml.rot', params: { station: station.toFixed(2), rotation } });
   }
 
   return {
@@ -354,7 +355,7 @@ function parseSpiral(node, station, swapXY, toMeters, dirToRadians, warnings) {
   // (5) spiType case-insensitive; jiný než clothoid → warning „aproximováno klotoidou“.
   const spiType = (node.getAttribute('spiType') || 'clothoid').trim().toLowerCase();
   if (spiType !== 'clothoid') {
-    warnings.push(`Přechodnice typu „${spiType}“ (staničení ${station.toFixed(2)}) — aproximováno klotoidou.`);
+    warnings.push({ key: 'viewer3d.landxml.spiral', params: { type: spiType, station: station.toFixed(2) } });
   }
 
   return {
@@ -376,17 +377,23 @@ function parseSpiral(node, station, swapXY, toMeters, dirToRadians, warnings) {
 // ---------------------------------------------------------------------------
 
 /**
+ * Station equations (StaEquation) for applyStationing: from staInternal on, the station is staAhead.
+ */
+function parseStationing(aNode, staStart, toMeters) {
+  const equations = childNS(aNode, 'StaEquation').map(node => ({
+    distance: numAttr(node, 'staInternal') * toMeters,
+    station: numAttr(node, 'staAhead') * toMeters,
+    sign: node.getAttribute('staIncrement') === 'decreasing' ? -1 : 1,
+  })).sort((a, b) => a.distance - b.distance);
+  return equations.length ? [{ distance: staStart, station: staStart, sign: 1 }, ...equations] : [];
+}
+
+/**
  * Najde <Profile>/<ProfAlign> osy, sestaví vertikální profil (první vyhrává).
  * ProfSurf → warning (terén, ne návrhová niveleta). Víc ProfAlign → warning.
- * (8) StaEquation přítomna → warning; geometrie se NEpřepočítává.
  * @returns {object|null}
  */
 function parseProfiles(aNode, name, toMeters, warnings) {
-  // (8) StaEquation — staniční rovnice ignorovány.
-  if (childNS(aNode, 'StaEquation').length > 0) {
-    warnings.push(`Osa „${name}“: staniční rovnice ignorovány (zobrazovací staničení se může lišit).`);
-  }
-
   const profiles = childNS(aNode, 'Profile');
   const profAligns = [];
   let hasProfSurf = false;
@@ -401,16 +408,16 @@ function parseProfiles(aNode, name, toMeters, warnings) {
 
   if (profAligns.length === 0) {
     if (hasProfSurf) {
-      warnings.push(`Osa „${name}“: soubor obsahuje jen povrchový profil (ProfSurf) — terén, ne návrhovou niveletu.`);
+      warnings.push({ key: 'viewer3d.landxml.profSurf', params: { name } });
     }
     return null;
   }
 
   if (profAligns.length > 1) {
     const others = profAligns.slice(1)
-      .map((pa) => pa.getAttribute('name') || '(bez názvu)')
+      .map((pa) => pa.getAttribute('name') || '?')
       .join(', ');
-    warnings.push(`Osa „${name}“: nalezeno více nivelet (ProfAlign) — použita první, ostatní ignorovány: ${others}.`);
+    warnings.push({ key: 'viewer3d.landxml.profAligns', params: { name, others } });
   }
 
   const profile = buildVerticalProfile(profAligns[0], toMeters);

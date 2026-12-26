@@ -4,6 +4,11 @@
 // Čistá matematika bounding boxu z pole bodů. Bez závislosti na Three.js —
 // pracuje s prostými poli [x, y, z]. Používá focusAlignment pro zaměření kamery.
 
+/** Alignment point (IFC axes, Z up) in the scene (Y up, moved by the federation anchor). */
+export function alignmentToScene([x, y, z], [ax, ay, az] = [0, 0, 0]) {
+  return [x - ax, z - ay, -y - az];
+}
+
 /** Ověří, že prvek je pole tří konečných čísel. */
 function isValidPoint(p) {
   return Array.isArray(p) && p.length >= 3

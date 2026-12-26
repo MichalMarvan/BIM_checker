@@ -28,11 +28,12 @@ export function detectProductTypes(index) {
   const result = new Set();
   for (const t of index.types()) {
     if (PRODUCT_TYPES.has(t)) { result.add(t); continue; }
-    if (SPATIAL_CONTAINER_TYPES.has(t) || HIDDEN_PRODUCT_TYPES.has(t) || EXCLUDED.has(t)) continue;
+    if (HIDDEN_PRODUCT_TYPES.has(t) || EXCLUDED.has(t)) continue;
     if (t.endsWith('TYPE') || t.startsWith('IFCREL')) continue;
     const entities = index.byType(t);
-    // Sample up to 3 entities — one malformed instance shouldn't decide.
-    const sample = entities.length > 3 ? entities.slice(0, 3) : entities;
+    // Sample up to 3 entities — one malformed instance shouldn't decide. Spatial containers mostly
+    // have no shape, so look at all of them.
+    const sample = entities.length > 3 && !SPATIAL_CONTAINER_TYPES.has(t) ? entities.slice(0, 3) : entities;
     for (const e of sample) {
       const parts = splitParams(e.params);
       const repRef = parseRef(parts[6]);

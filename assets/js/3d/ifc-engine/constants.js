@@ -60,21 +60,26 @@ export const PRODUCT_TYPES = new Set([
  *   IfcFeatureElementSubtraction family: their Body/Reference shape is the
  *   *subtracted* volume (IfcRelVoidsElement). Drawing it paints a solid over
  *   the hole — Tekla exports IfcVoidingFeature drill/cut references that can
- *   dwarf the element itself (31 m circles in D222_SO127401_SKR). Until real
- *   CSG subtraction lands, viewers hide these.
+ *   dwarf the element itself (31 m circles in D222_SO127401_SKR).
  * - IFCSPACE — room volumes; drawn solid they fill the whole interior and
- *   occlude everything inside (standard viewers hide them by default).
+ *   occlude everything inside (standard viewers hide them by default). The
+ *   same goes for zones (gross volumes) and external spatial elements.
  */
 export const HIDDEN_PRODUCT_TYPES = new Set([
   'IFCOPENINGELEMENT', 'IFCOPENINGSTANDARDCASE', 'IFCVOIDINGFEATURE', 'IFCSPACE',
+  'IFCSPATIALZONE', 'IFCEXTERNALSPATIALELEMENT',
 ]);
 
 /**
  * Spatial container types — useful for navigation/hierarchy queries
  * (e.g., "list buildings in this model"), NOT included in bbox computation.
+ * Drawn only when an instance has its own shape (terrain is often an IfcSite).
  */
 export const SPATIAL_CONTAINER_TYPES = new Set([
   'IFCSITE', 'IFCBUILDING', 'IFCBUILDINGSTOREY', 'IFCSPACE',
+  'IFCFACILITY', 'IFCBRIDGE', 'IFCROAD', 'IFCRAILWAY', 'IFCMARINEFACILITY',
+  'IFCFACILITYPART', 'IFCFACILITYPARTCOMMON', 'IFCBRIDGEPART', 'IFCROADPART', 'IFCRAILWAYPART', 'IFCMARINEPART',
+  'IFCSPATIALZONE', 'IFCEXTERNALSPATIALELEMENT',
 ]);
 
 /**

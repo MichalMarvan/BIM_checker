@@ -29,7 +29,20 @@ describe('i18n-completeness — no hardcoded Czech outside allowlist', () => {
         '../assets/js/ai/tool-defs.js',
         '../assets/js/ai-ui/settings-modal.js',
         '../assets/js/ai-ui/chat-panel.js',
-        '../assets/js/ids/ids-editor-modals.js'
+        '../assets/js/ids/ids-editor-modals.js',
+        // Visible parts of the 3D viewer
+        '../assets/js/3d/viewer-page.js',
+        '../assets/js/3d/viewer-link-receiver.js',
+        '../assets/js/3d/ui/left-rail.js',
+        '../assets/js/3d/ui/panel-manager.js',
+        '../assets/js/3d/panels/alignment-panel.js',
+        '../assets/js/3d/panels/entity-detail-panel.js',
+        '../assets/js/3d/panels/measure-panel.js',
+        '../assets/js/3d/panels/section-panel.js',
+        '../assets/js/3d/panels/viewpoints-panel.js',
+        '../assets/js/3d/ifc-engine/viewer/measure-visuals.js',
+        '../assets/js/3d/ifc-engine/alignment/landxml-parser.js',
+        '../assets/js/3d/ifc-engine/alignment/vertical-profile.js'
     ];
 
     function stripComments(text) {
@@ -94,5 +107,18 @@ describe('i18n-completeness — no hardcoded Czech outside allowlist', () => {
             console.error('CS diacritics found in HTML files:\n' + findings.join('\n'));
         }
         expect(findings.length).toBe(0);
+    });
+
+    it('every text key of the 3D viewer exists in both languages', async () => {
+        const missing = [];
+        for (const path of FILES_TO_SCAN.filter(f => f.includes('/3d/'))) {
+            const text = await (await fetch(path)).text();
+            for (const [, key] of text.matchAll(/'(viewer3d\.[\w.]+\w)'/g)) {
+                for (const language of ['cs', 'en']) {
+                    if (!window.translations[language][key]) missing.push(`${language} ${key} (${path})`);
+                }
+            }
+        }
+        expect(missing.join('\n')).toBe('');
     });
 });

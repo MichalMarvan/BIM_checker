@@ -11,6 +11,7 @@
 // world space as the loaded models.
 
 import * as THREE from 'three';
+import { pointAtStation, stationRange } from '../alignment/discretize.js';
 
 const ALIGNMENT_COLOR = 0xfbbf24;          // amber
 const ACTIVE_COLOR = 0xef4444;
@@ -61,12 +62,10 @@ export class AlignmentVisuals {
     const ticks = [];
     const tickGeom = new THREE.SphereGeometry(0.3, 8, 6);
     const tickMat = new THREE.MeshBasicMaterial({ color: TICK_COLOR, depthTest: false });
-    const stations = sampled.stations;
-    const startSta = stations[0] || 0;
-    const endSta = stations[stations.length - 1] || 0;
+    const { min: startSta, max: endSta } = stationRange(sampled);
     let nextTick = Math.ceil(startSta / TICK_INTERVAL) * TICK_INTERVAL;
     for (; nextTick <= endSta; nextTick += TICK_INTERVAL) {
-      const pt = _pointAt(sampled, nextTick);
+      const pt = pointAtStation(sampled, nextTick);
       if (!pt) continue;
       const m = new THREE.Mesh(tickGeom, tickMat);
       m.position.set(pt.point[0], pt.point[1], pt.point[2]);
@@ -105,7 +104,7 @@ export class AlignmentVisuals {
       entry.activeMarker.visible = false;
       return;
     }
-    const pt = _pointAt(entry.sampled, station);
+    const pt = pointAtStation(entry.sampled, station);
     if (!pt) {
       entry.activeMarker.visible = false;
       return;
@@ -133,23 +132,4 @@ export class AlignmentVisuals {
   clear() {
     for (const id of [...this._byId.keys()]) this.remove(id);
   }
-}
-
-// Lightweight inline point-at-station — duplicated from discretize.js to keep
-// this module standalone (no circular deps).
-function _pointAt(sampled, station) {
-  const { points, stations } = sampled;
-  if (!points.length) return null;
-  if (station <= stations[0]) return { point: [...points[0]] };
-  if (station >= stations[stations.length - 1]) return { point: [...points[points.length - 1]] };
-  let lo = 0, hi = stations.length - 1;
-  while (hi - lo > 1) {
-    const mid = (lo + hi) >> 1;
-    if (stations[mid] <= station) lo = mid;
-    else hi = mid;
-  }
-  const range = stations[hi] - stations[lo];
-  const t = range > 0 ? (station - stations[lo]) / range : 0;
-  const a = points[lo], b = points[hi];
-  return { point: [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])] };
 }

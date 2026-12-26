@@ -4,6 +4,7 @@
 // kotevnímu modelu (první načtený), aby přežily posun/rotaci federace.
 
 import { viewPut, viewDelete, viewsAll } from '../ifc-engine/state/viewer-state-store.js';
+import { tr } from '../i18n.js';
 
 const LEGACY_KEY = 'bim_checker_viewpoints_v1';
 const THUMB_WIDTH = 256;
@@ -12,7 +13,7 @@ export default class ViewpointsPanel {
   constructor({ engine, host, titleEl }) {
     this.engine = engine;
     this.host = host;
-    titleEl.textContent = 'Uložené pohledy';
+    titleEl.textContent = tr('viewer3d.rail.viewpointsTitle');
     this._views = [];
     this._loaded = false;
     this._renderToken = 0;
@@ -118,8 +119,8 @@ export default class ViewpointsPanel {
     try {
       await viewPut(view);
     } catch (e) {
-      console.warn('[viewpoints] uložení selhalo:', e);
-      this._message = { kind: 'err', text: 'Uložení pohledu selhalo.' };
+      console.warn('[viewpoints] saving failed:', e);
+      this._message = { kind: 'err', text: tr('viewer3d.views.saveFailed') };
       this._render();
       return;
     }
@@ -187,7 +188,7 @@ export default class ViewpointsPanel {
         URL.revokeObjectURL(url);
       }
     } catch (e) {
-      console.warn('[viewpoints] náhled selhal:', e);
+      console.warn('[viewpoints] preview failed:', e);
       return null;
     }
   }
@@ -206,7 +207,7 @@ export default class ViewpointsPanel {
       if (view.camera) this.engine.setCameraState?.(view.camera);
       if (view.displayMode) this.engine.setDisplayMode?.(view.displayMode);
       if (cameraOnly) {
-        return 'Pohled patří jinému modelu — aplikována jen kamera a režim.';
+        return tr('viewer3d.views.otherModel');
       }
 
       this.engine.showAll?.();
@@ -274,7 +275,7 @@ export default class ViewpointsPanel {
       const id = this.engine.addSectionPlane?.(point, normal);
       if (id) this.engine.updateSectionPlane?.(id, { offset: sp.offset, visible: sp.visible, name: sp.name });
     }
-    return skippedMissing ? 'Řezy přeskočeny — chybí model pohledu.' : null;
+    return skippedMissing ? tr('viewer3d.views.sectionsSkipped') : null;
   }
 
   /** Viditelná zůstanou jen měření z `visibleMeasurementIds`, ostatní skryta. */
@@ -304,7 +305,7 @@ export default class ViewpointsPanel {
     try {
       const text = await file.text();
       const items = JSON.parse(text);
-      if (!Array.isArray(items)) throw new Error('očekáváno pole pohledů');
+      if (!Array.isArray(items)) throw new Error(tr('viewer3d.views.badFile'));
       for (const item of items) {
         if (!item || typeof item !== 'object') continue;
         const view = { ...item };
@@ -313,24 +314,24 @@ export default class ViewpointsPanel {
         if (!Array.isArray(view.models)) view.models = [];
         await viewPut(view);
       }
-      this._message = { kind: 'ok', text: 'Import dokončen.' };
+      this._message = { kind: 'ok', text: tr('viewer3d.views.imported') };
       await this._reload();
     } catch (e) {
-      console.warn('[viewpoints] import selhal:', e);
-      this._message = { kind: 'err', text: 'Import selhal: ' + e.message };
+      console.warn('[viewpoints] import failed:', e);
+      this._message = { kind: 'err', text: tr('viewer3d.common.importFailed', { error: e.message }) };
       this._render();
     }
   }
 
   async _delete(id) {
-    try { await viewDelete(id); } catch (e) { console.warn('[viewpoints] mazání selhalo:', e); }
+    try { await viewDelete(id); } catch (e) { console.warn('[viewpoints] delete failed:', e); }
     await this._reload();
   }
 
   // ── Render ──────────────────────────────────────────────────────────────
 
   _renderLoading() {
-    this.host.innerHTML = '<div style="color:var(--text-tertiary);padding:8px 0">Načítám…</div>';
+    this.host.innerHTML = `<div style="color:var(--text-tertiary);padding:8px 0">${tr('viewer3d.common.loading')}</div>`;
   }
 
   _render() {
@@ -345,19 +346,19 @@ export default class ViewpointsPanel {
 
     this.host.innerHTML = `
       <div class="v3d-panel__row">
-        <input class="v3d-panel__input" data-role="name" placeholder="Jméno pohledu" />
-        <button class="v3d-btn v3d-btn--primary" data-role="save">＋ Uložit</button>
+        <input class="v3d-panel__input" data-role="name" placeholder="${tr('viewer3d.views.name')}" />
+        <button class="v3d-btn v3d-btn--primary" data-role="save">＋ ${tr('viewer3d.views.save')}</button>
       </div>
       ${this._message ? `<div class="v3d-view-msg v3d-view-msg--${this._message.kind}">${escapeHtml(this._message.text)}</div>` : ''}
       <div class="v3d-panel__section" style="margin-top:10px">
-        <h4>Pohledy (${own.length})</h4>
+        <h4>${tr('viewer3d.rail.viewpoints')} (${own.length})</h4>
         ${own.length === 0
-          ? '<div style="color:var(--text-tertiary);font-size:11.5px">Žádné pohledy pro aktuální modely</div>'
+          ? `<div style="color:var(--text-tertiary);font-size:11.5px">${tr('viewer3d.views.empty')}</div>`
           : `<div class="v3d-view-grid">${own.map((v) => this._cardHtml(v, false)).join('')}</div>`}
       </div>
       ${others.length ? `
       <details class="v3d-panel__section">
-        <summary style="cursor:pointer;font-size:12px;font-weight:600">Pohledy jiných modelů (${others.length})</summary>
+        <summary style="cursor:pointer;font-size:12px;font-weight:600">${tr('viewer3d.views.others')} (${others.length})</summary>
         <div class="v3d-view-grid" style="margin-top:8px">${others.map((v) => this._cardHtml(v, true)).join('')}</div>
       </details>` : ''}
       <div class="v3d-panel__section">
@@ -389,7 +390,7 @@ export default class ViewpointsPanel {
   _cardHtml(v, other) {
     const thumb = isDataImage(v.thumbnail)
       ? `<img class="v3d-view-card__thumb" src="${escapeHtml(v.thumbnail)}" alt="" />`
-      : '<div class="v3d-view-card__thumb v3d-view-card__thumb--empty">bez náhledu</div>';
+      : `<div class="v3d-view-card__thumb v3d-view-card__thumb--empty">${tr('viewer3d.views.noPreview')}</div>`;
     return `
       <div class="v3d-view-card" data-id="${escapeHtml(v.id)}">
         ${thumb}
@@ -398,8 +399,8 @@ export default class ViewpointsPanel {
           <div class="v3d-view-card__date">${escapeHtml(formatDate(v.createdAt))}</div>
         </div>
         <div class="v3d-view-card__actions">
-          <button class="v3d-pill" data-act="apply" data-id="${escapeHtml(v.id)}" data-other="${other ? '1' : '0'}">Použít</button>
-          <button class="v3d-panel__item-btn v3d-panel__item-btn--danger" data-act="delete" data-id="${escapeHtml(v.id)}" title="Smazat">✕</button>
+          <button class="v3d-pill" data-act="apply" data-id="${escapeHtml(v.id)}" data-other="${other ? '1' : '0'}">${tr('viewer3d.views.apply')}</button>
+          <button class="v3d-panel__item-btn v3d-panel__item-btn--danger" data-act="delete" data-id="${escapeHtml(v.id)}" title="${tr('viewer3d.common.delete')}">✕</button>
         </div>
       </div>
     `;
@@ -417,7 +418,7 @@ function loadImage(url) {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error('nelze načíst obrázek náhledu'));
+    img.onerror = () => reject(new Error('preview image cannot be loaded'));
     img.src = url;
   });
 }

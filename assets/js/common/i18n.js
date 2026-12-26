@@ -75,7 +75,7 @@ class I18n {
         // Interpolate parameters if provided
         if (params && typeof params === 'object') {
             Object.keys(params).forEach(param => {
-                translation = translation.replace(new RegExp(`\\{${param}\\}`, 'g'), params[param]);
+                translation = translation.replace(new RegExp(`\\{${param}\\}`, 'g'), () => params[param]);
             });
         }
 

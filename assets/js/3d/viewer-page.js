@@ -12,6 +12,7 @@
 
 console.log('[3d-viewer] module loaded — v58+ (lazy engine init)');
 
+import { tr as t } from './i18n.js';
 import { initLeftRail, openRailPanel, refreshRailPanel } from './ui/left-rail.js';
 import { initStatePersistence, restoreModelState } from './viewer-state-persistence.js';
 import { initViewerLink } from './viewer-link-receiver.js';
@@ -27,10 +28,6 @@ const state = {
 };
 
 const IFC_VIEWER_HANDOFF_PREFIX = 'bim-ifc-viewer-handoff';
-
-function t(key) {
-    return (window.i18n && window.i18n.t) ? window.i18n.t(key) : key;
-}
 
 let _statusHideTimer = null;
 function setStatus(msg, kind = 'info') {
@@ -86,7 +83,7 @@ function setupCanvas() {
 
     const canvas = document.createElement('canvas');
     canvas.setAttribute('role', 'img');
-    canvas.setAttribute('aria-label', 'Interaktivní 3D pohled IFC modelu');
+    canvas.setAttribute('aria-label', t('viewer3d.canvasLabel'));
     canvas.setAttribute('aria-describedby', 'viewer3dStatus v3dEntityBar');
     canvas.tabIndex = 0;
     canvas.style.width = '100%';
@@ -113,7 +110,7 @@ function getEngine() {
         return state.enginePromise;
     }
     state.enginePromise = (async () => {
-        setStatus(t('viewer3d.initEngine') || 'Inicializuji 3D engine…');
+        setStatus(t('viewer3d.initEngine'));
         const mod = await import('./ifc-engine/index.js');
         const canvas = setupCanvas();
         // Merged geometry is the default since etapa 5 (one mesh + one edge
@@ -199,7 +196,7 @@ async function loadIfcFromStorage(fileMeta) {
         pagePauseActive = false;
     };
     try {
-        setStatus(`${t('viewer3d.loading') || 'Načítám'} ${fileMeta.name}…`);
+        setStatus(`${t('viewer3d.loading')} ${fileMeta.name}…`);
         let raw = await window.BIMStorage.getFileBytes('ifc', fileMeta.id);
         if (!raw || raw.byteLength === 0 || raw.length === 0) {
             throw new Error('Empty file content');
@@ -545,16 +542,19 @@ async function loadIfcFromStorage(fileMeta) {
         } catch (e) { /* ignore */ }
 
         if (meshCount === 0) {
-            setStatus(`⚠ ${fileMeta.name} — 0 mesh (geometrie tohoto IFC zatím není podporovaná)`, 'error');
+            const onlyAlignments = engine.findIfcAlignments().some(a => a.modelId === modelId);
+            setStatus(onlyAlignments
+                ? `✓ ${fileMeta.name} — ${t('viewer3d.status.onlyAlignments')}`
+                : `⚠ ${fileMeta.name} — ${t('viewer3d.status.noGeometry')}`, onlyAlignments ? 'success' : 'error');
         } else {
-            setStatus(`✓ ${fileMeta.name}${stats ? ` — ${stats.entityCount} entit, ${meshCount} mesh` : ''}${fromCache ? (cacheSource === 'folder' ? ' ⚡ cache (složka)' : ' ⚡ cache') : ''}`, 'success');
+            setStatus(`✓ ${fileMeta.name}${stats ? ` — ${t('viewer3d.status.counts', { entities: stats.entityCount, rendered: stats.geometry?.renderedElementCount ?? meshCount })}` : ''}${fromCache ? (cacheSource === 'folder' ? ` ⚡ cache (${t('viewer3d.status.folder')})` : ' ⚡ cache') : ''}`, 'success');
         }
         return modelId;
     } catch (e) {
         console.error('[3d-viewer] IFC load failed:', e);
         setStatus(`✗ ${e.message || e}`, 'error');
         if (window.ErrorHandler && window.ErrorHandler.error) {
-            window.ErrorHandler.error((t('viewer3d.loadFailed') || 'Načtení selhalo') + ': ' + (e.message || e));
+            window.ErrorHandler.error(t('viewer3d.loadFailed') + ': ' + (e.message || e));
         }
         throw e;
     } finally {
@@ -615,7 +615,7 @@ function removeModel(modelId) {
         if (typeof eng?.setFederationAnchor === 'function') {
             eng.setFederationAnchor(null);
         }
-        setStatus(t('viewer3d.empty') || 'Žádný model');
+        setStatus(t('viewer3d.empty'));
     }
     renderLoadedList();
 }
@@ -653,7 +653,7 @@ function openIfcMultiViewerHandoff(scope, opts = {}) {
     const selected = state.engine?.getSelectedEntities?.() || [];
     const isSelection = scope === 'selection';
     if (isSelection && selected.length === 0) {
-        setStatus('Vyber prvek nebo skupinu prvků pro otevření v tabulce.', 'error');
+        setStatus(t('viewer3d.status.selectFirst'), 'error');
         return;
     }
 
@@ -668,7 +668,7 @@ function openIfcMultiViewerHandoff(scope, opts = {}) {
     }
 
     if (files.length === 0) {
-        setStatus('Nejdřív načti alespoň jeden IFC model.', 'error');
+        setStatus(t('viewer3d.status.loadFirst'), 'error');
         return;
     }
 
@@ -858,8 +858,8 @@ function refreshPickerSelectionCount() {
     if (btn) {
         btn.disabled = count === 0;
         btn.textContent = count === 0
-            ? (t('viewer3d.pickerConfirm') || 'Načíst vybrané')
-            : `${t('viewer3d.pickerConfirm') || 'Načíst vybrané'} (${count})`;
+            ? t('viewer3d.pickerConfirm')
+            : `${t('viewer3d.pickerConfirm')} (${count})`;
     }
 }
 
@@ -946,7 +946,7 @@ async function openStoragePicker() {
         return;
     }
 
-    listEl.innerHTML = `<p class="storage-empty-message">${escapeHtml(t('viewer3d.pickerLoading') || 'Načítám…')}</p>`;
+    listEl.innerHTML = `<p class="storage-empty-message">${escapeHtml(t('viewer3d.pickerLoading'))}</p>`;
     modal.classList.add('show');
 
     try {
@@ -967,7 +967,7 @@ async function openStoragePicker() {
         }
 
         if (Object.keys(tree.files).length === 0) {
-            listEl.innerHTML = `<p class="storage-empty-message" data-i18n="viewer3d.pickerEmpty">${escapeHtml(t('viewer3d.pickerEmpty') || 'Žádné IFC soubory ve storage.')}</p>`;
+            listEl.innerHTML = `<p class="storage-empty-message" data-i18n="viewer3d.pickerEmpty">${escapeHtml(t('viewer3d.pickerEmpty'))}</p>`;
             refreshPickerSelectionCount();
             return;
         }
@@ -1030,7 +1030,7 @@ function wireUI() {
     if (showAllBtn) {
         showAllBtn.addEventListener('click', () => {
             state.engine?.showAll();
-            setStatus('✓ Viditelnost všech prvků obnovena', 'success');
+            setStatus(`✓ ${t('viewer3d.status.allVisible')}`, 'success');
         });
     }
 
@@ -1093,7 +1093,7 @@ function renderEntityBar(selected) {
     guidEl.textContent = fullGuid || '—';
     guidEl.dataset.guid = fullGuid;
     guidEl.disabled = !fullGuid;
-    guidEl.title = fullGuid ? `GUID ${fullGuid} — kliknutím zkopíruješ` : '';
+    guidEl.title = fullGuid ? t('viewer3d.entity.copyGuid', { guid: fullGuid }) : '';
     guidEl.classList.remove('is-copied');
 
     const countEl = document.getElementById('v3dEntityCount');
@@ -1123,7 +1123,7 @@ function wireEntityBarButtons() {
             if (sel.length === 0) {
                 return;
             }
-            state.engine.focusEntity(sel[0].modelId, sel[0].expressId);
+            state.engine.focusEntities(sel);
         },
         hide: () => {
             const sel = state.engine?.getSelectedEntities() || [];
@@ -1348,11 +1348,13 @@ function boot() {
     wireEntityBarButtons();
     window.addEventListener('languageChanged', () => {
         refreshRailPanel();
+        import('./ui/panel-manager.js').then(({ reopenPanel }) => reopenPanel());
+        state.canvas?.setAttribute('aria-label', t('viewer3d.canvasLabel'));
         if (state.loadedModels.size === 0) {
             setStatus(t('viewer3d.empty'));
         }
     });
-    setStatus(t('viewer3d.empty') || 'Žádný model — otevři Modely v levé liště.');
+    setStatus(t('viewer3d.empty'));
     // Keep loading discoverable: with an empty scene, open the Storage drawer
     // right away (loading lives there; Models shows only what's loaded).
     if (state.loadedModels.size === 0) {

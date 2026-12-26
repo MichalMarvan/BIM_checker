@@ -478,7 +478,7 @@ export class IfcEngine {
       if (settled2.anyNear) {
         for (const id of result.ids || []) this._viewer.removeAlignment(id);
         retry.warnings = [...(retry.warnings || []),
-          `Souřadnice X/Y čteny ${retry.meta.suggestSwapXY ? 's prohozením' : 'bez prohození'} — automaticky podle polohy modelu.`];
+          { key: retry.meta.suggestSwapXY ? 'viewer3d.landxml.autoSwapped' : 'viewer3d.landxml.autoStandard' }];
         retry.meta.autoSwappedXY = true;
         console.log('[ifc-engine] LandXML: automaticky použito opačné čtení X/Y (osy jinak neležely u modelu)');
         return retry;
@@ -1357,6 +1357,11 @@ export class IfcEngine {
   /** Move camera to fit one entity. No-op without canvas. */
   focusEntity(modelId, expressId) {
     if (this._viewer) this._viewer.focusEntity(modelId, expressId);
+  }
+
+  /** Aim the camera at several elements together: [{ modelId, expressId }]. */
+  focusEntities(items) {
+    if (this._viewer) this._viewer.focusEntities(items);
   }
 
   /** Subscribe to viewer events. No-op without canvas. */

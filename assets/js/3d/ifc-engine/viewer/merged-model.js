@@ -328,15 +328,14 @@ export function extractElementGeometry(mesh, table, expressId) {
  * Element bbox computed from the CURRENT merged buffer (valid even after the
  * federation bake rewrites vertices), in world space.
  */
-export function mergedElementBox(mesh, table, expressId) {
+export function mergedElementBox(mesh, rows) {
   const pos = mesh.geometry.getAttribute('position');
   if (!pos) return null;
   const box = new THREE.Box3();
   const v = new THREE.Vector3();
   let found = false;
   mesh.updateMatrixWorld();
-  for (const row of table) {
-    if (row.expressId !== expressId) continue;
+  for (const row of rows) {
     for (let i = row.vertStart; i < row.vertStart + row.vertCount; i++) {
       v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
       box.expandByPoint(v);

@@ -6,6 +6,7 @@
 
 import * as THREE from '../../../vendor/three/three.module.js';
 import { splitParams } from '../parser/step-parser.js';
+import { roundCorners, thickenPolyline, polygonInside, polygonsApart } from './profile-outline.js';
 import { parseRef, parseRefList, parsePointList } from './step-helpers.js';
 
 // -------------------- shared parsers --------------------
@@ -60,7 +61,7 @@ function parseSegmentList(raw) {
  * Solves circle centre via perpendicular bisectors of chords start→mid and
  * mid→end. Falls back to straight line when the three points are collinear.
  */
-function tessellateArc2D(p1, p2, p3, segments = 12) {
+function tessellateArc2D(p1, p2, p3) {
   const ax = (p1[0] + p2[0]) / 2, ay = (p1[1] + p2[1]) / 2;
   const bx = (p2[0] + p3[0]) / 2, by = (p2[1] + p3[1]) / 2;
   const d1x = p2[0] - p1[0], d1y = p2[1] - p1[1];
@@ -99,6 +100,8 @@ function tessellateArc2D(p1, p2, p3, segments = 12) {
     // Take the complementary sweep
     delta = delta > 0 ? delta - Math.PI * 2 : delta + Math.PI * 2;
   }
+  // At least 12 pieces: flat arcs of large radii (roads) are long and need them too.
+  const segments = Math.max(12, Math.ceil(Math.abs(delta) / (Math.PI * 2) * 48));
   const out = [];
   for (let i = 0; i < segments; i++) {
     const t = i / segments;
@@ -976,13 +979,17 @@ function resolveProfilePoints(entityIndex, profileId) {
   const parts = splitParams(profile.params);
 
   switch (profile.type) {
+    case 'IFCROUNDEDRECTANGLEPROFILEDEF':
     case 'IFCRECTANGLEPROFILEDEF': {
-      // (ProfileType, ProfileName, Position, XDim, YDim)
+      // (ProfileType, ProfileName, Position, XDim, YDim[, RoundingRadius])
       const xDim = parseFloatScalar(parts[3]);
       const yDim = parseFloatScalar(parts[4]);
       if (!xDim || !yDim) return null;
       const hx = xDim / 2, hy = yDim / 2;
       let outer = [[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]];
+      if (profile.type === 'IFCROUNDEDRECTANGLEPROFILEDEF') {
+        outer = roundCorners(outer, Array(4).fill(parseFloatScalar(parts[5])));
+      }
       outer = apply2DProfilePosition(entityIndex, parts[2], outer);
       return { outer, holes: [] };
     }
@@ -1027,8 +1034,8 @@ function resolveProfilePoints(entityIndex, profileId) {
       const outer = [[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]];
       const hole = [[-ihx, -ihy], [-ihx, ihy], [ihx, ihy], [ihx, -ihy]]; // reversed winding
       return {
-        outer: apply2DProfilePosition(entityIndex, parts[2], outer),
-        holes: [apply2DProfilePosition(entityIndex, parts[2], hole)]
+        outer: apply2DProfilePosition(entityIndex, parts[2], roundCorners(outer, Array(4).fill(parseFloatScalar(parts[7])))),
+        holes: [apply2DProfilePosition(entityIndex, parts[2], roundCorners(hole, Array(4).fill(parseFloatScalar(parts[6]))))]
       };
     }
     case 'IFCISHAPEPROFILEDEF': {
@@ -1045,7 +1052,8 @@ function resolveProfilePoints(entityIndex, profileId) {
         [hw,  yi], [hx,  yi], [hx,  hy], [-hx,  hy],
         [-hx, yi], [-hw, yi], [-hw, -yi], [-hx, -yi]
       ];
-      return { outer: apply2DProfilePosition(entityIndex, parts[2], outer), holes: [] };
+      const fillet = parseFloatScalar(parts[7]), edge = parseFloatScalar(parts[8]);
+      return { outer: apply2DProfilePosition(entityIndex, parts[2], roundCorners(outer, { 2: edge, 3: fillet, 4: fillet, 5: edge, 8: edge, 9: fillet, 10: fillet, 11: edge })), holes: [] };
     }
     case 'IFCLSHAPEPROFILEDEF': {
       // (ProfileType, ProfileName, Position, Depth, Width, Thickness, ...)
@@ -1060,7 +1068,8 @@ function resolveProfilePoints(entityIndex, profileId) {
         [-hx, -hy], [hx, -hy], [hx, -hy + t],
         [-hx + t, -hy + t], [-hx + t, hy], [-hx, hy]
       ];
-      return { outer: apply2DProfilePosition(entityIndex, parts[2], outer), holes: [] };
+      const fillet = parseFloatScalar(parts[6]), edge = parseFloatScalar(parts[7]);
+      return { outer: apply2DProfilePosition(entityIndex, parts[2], roundCorners(outer, { 2: edge, 3: fillet, 4: edge })), holes: [] };
     }
     case 'IFCTSHAPEPROFILEDEF': {
       // (ProfileType, ProfileName, Position, Depth, FlangeWidth, WebThickness, FlangeThickness, ...)
@@ -1077,19 +1086,29 @@ function resolveProfilePoints(entityIndex, profileId) {
         [-hx, hy - tf], [-hx, hy], [hx, hy], [hx, hy - tf],
         [hw, hy - tf], [hw, -hy], [-hw, -hy], [-hw, hy - tf]
       ];
-      return { outer: apply2DProfilePosition(entityIndex, parts[2], outer), holes: [] };
+      const fillet = parseFloatScalar(parts[7]), edge = parseFloatScalar(parts[8]), webEdge = parseFloatScalar(parts[9]);
+      return { outer: apply2DProfilePosition(entityIndex, parts[2], roundCorners(outer, { 0: edge, 3: edge, 4: fillet, 5: webEdge, 6: webEdge, 7: fillet })), holes: [] };
     }
     case 'IFCCSHAPEPROFILEDEF': {
-      // (ProfileType, ProfileName, Position, Depth, Width, WallThickness, ...)
+      // (ProfileType, ProfileName, Position, Depth, Width, WallThickness, Girth, InternalFilletRadius)
       const h = parseFloatScalar(parts[3]);
       const w = parseFloatScalar(parts[4]);
       const t = parseFloatScalar(parts[5]);
       if (!h || !w || !t) return null;
       const hx = w / 2, hy = h / 2;
-      const outer = [
-        [-hx, -hy], [hx, -hy], [hx, -hy + t], [-hx + t, -hy + t],
-        [-hx + t, hy - t], [hx, hy - t], [hx, hy], [-hx, hy]
-      ];
+      const lip = Math.max(parseFloatScalar(parts[6]) || 0, t);
+      const inner = parseFloatScalar(parts[7]);
+      const bend = inner > 0 ? inner + t : null;
+      // Without lips (girth up to the wall thickness) the flanges simply end.
+      const outer = lip > t
+        ? roundCorners([
+          [-hx, -hy], [hx, -hy], [hx, -hy + lip], [hx - t, -hy + lip], [hx - t, -hy + t], [-hx + t, -hy + t],
+          [-hx + t, hy - t], [hx - t, hy - t], [hx - t, hy - lip], [hx, hy - lip], [hx, hy], [-hx, hy]
+        ], { 0: bend, 1: bend, 4: inner, 5: inner, 6: inner, 7: inner, 10: bend, 11: bend })
+        : roundCorners([
+          [-hx, -hy], [hx, -hy], [hx, -hy + t], [-hx + t, -hy + t],
+          [-hx + t, hy - t], [hx, hy - t], [hx, hy], [-hx, hy]
+        ], { 0: bend, 3: inner, 4: inner, 7: bend });
       return { outer: apply2DProfilePosition(entityIndex, parts[2], outer), holes: [] };
     }
     case 'IFCARBITRARYCLOSEDPROFILEDEF': {
@@ -1127,7 +1146,8 @@ function resolveProfilePoints(entityIndex, profileId) {
         [-hx + tw, hy - tf], [hx, hy - tf],
         [hx, hy], [-hx, hy]
       ];
-      return { outer: apply2DProfilePosition(entityIndex, parts[2], outer), holes: [] };
+      const fillet = parseFloatScalar(parts[7]), edge = parseFloatScalar(parts[8]);
+      return { outer: apply2DProfilePosition(entityIndex, parts[2], roundCorners(outer, { 2: edge, 3: fillet, 4: fillet, 5: edge })), holes: [] };
     }
     case 'IFCZSHAPEPROFILEDEF': {
       // (ProfileType, ProfileName, Position, Depth, FlangeWidth, WebThickness, FlangeThickness, FilletRadius, EdgeRadius)
@@ -1144,7 +1164,8 @@ function resolveProfilePoints(entityIndex, profileId) {
         [hw, hy], [-b + hw, hy],
         [-b + hw, hy - tf], [-hw, hy - tf]
       ];
-      return { outer: apply2DProfilePosition(entityIndex, parts[2], outer), holes: [] };
+      const fillet = parseFloatScalar(parts[7]), edge = parseFloatScalar(parts[8]);
+      return { outer: apply2DProfilePosition(entityIndex, parts[2], roundCorners(outer, { 2: edge, 3: fillet, 6: edge, 7: fillet })), holes: [] };
     }
     case 'IFCASYMMETRICISHAPEPROFILEDEF': {
       // (ProfileType, ProfileName, Position, BottomFlangeWidth, OverallDepth, WebThickness, BottomFlangeThickness,
@@ -1166,7 +1187,11 @@ function resolveProfilePoints(entityIndex, profileId) {
         [-hxt, hy - tft], [-hw, hy - tft],
         [-hw, -hy + tfb], [-hxb, -hy + tfb]
       ];
-      return { outer: apply2DProfilePosition(entityIndex, parts[2], outer), holes: [] };
+      const bottomFillet = parseFloatScalar(parts[7]), topFillet = parseFloatScalar(parts[10]);
+      const bottomEdge = parseFloatScalar(parts[11]), topEdge = parseFloatScalar(parts[13]);
+      return { outer: apply2DProfilePosition(entityIndex, parts[2], roundCorners(outer, {
+        2: bottomEdge, 3: bottomFillet, 4: topFillet, 5: topEdge, 8: topEdge, 9: topFillet, 10: bottomFillet, 11: bottomEdge
+      })), holes: [] };
     }
     case 'IFCELLIPSEPROFILEDEF': {
       // (ProfileType, ProfileName, Position, SemiAxis1, SemiAxis2)
@@ -1195,9 +1220,53 @@ function resolveProfilePoints(entityIndex, profileId) {
       ];
       return { outer: apply2DProfilePosition(entityIndex, parts[2], outer), holes: [] };
     }
+    case 'IFCDERIVEDPROFILEDEF':
+    case 'IFCMIRROREDPROFILEDEF': {
+      // (ProfileType, ProfileName, ParentProfile, Operator, Label); mirrored has no operator
+      const parent = resolveProfilePoints(entityIndex, parseRef(parts[2]));
+      const move = profile.type === 'IFCMIRROREDPROFILEDEF' ? ([x, y]) => [-x, y] : profileOperator(entityIndex, parseRef(parts[3]));
+      if (!parent || !move) return null;
+      const apply = one => ({ outer: one.outer.map(move), holes: one.holes.map(hole => hole.map(move)) });
+      return { ...apply(parent), ...(parent.more && { more: parent.more.map(apply) }) };
+    }
+    case 'IFCCOMPOSITEPROFILEDEF': {
+      // (ProfileType, ProfileName, Profiles, Label); further areas travel in `more`
+      const areas = parseRefList(parts[2]).map(id => resolveProfilePoints(entityIndex, id));
+      if (areas.length === 0 || areas.some(area => !area)) return null;
+      const [first, ...more] = areas.flatMap(({ more: nested = [], ...area }) => [area, ...nested]);
+      return { ...first, more };
+    }
+    case 'IFCCENTERLINEPROFILEDEF': {
+      // (ProfileType, ProfileName, Curve, Thickness)
+      const line = resolveCurvePoints2D(entityIndex, parseRef(parts[2]));
+      const outer = line && thickenPolyline(line, parseFloatScalar(parts[3]));
+      return outer && { outer, holes: [] };
+    }
     default:
       return null;
   }
+}
+
+/** IfcCartesianTransformationOperator2D(nonUniform) as a point mapping, null when invalid. */
+function profileOperator(entityIndex, id) {
+  const operator = id ? entityIndex.byExpressId(id) : null;
+  if (!operator || !operator.type.startsWith('IFCCARTESIANTRANSFORMATIONOPERATOR2D')) return null;
+  // (Axis1, Axis2, LocalOrigin, Scale[, Scale2])
+  const parts = splitParams(operator.params);
+  const unit = ref => {
+    const id = parseRef(ref);
+    const d = id ? resolveCoords(entityIndex, id) : null;
+    const length = d ? Math.hypot(d[0], d[1]) : 0;
+    return length > 0 ? [d[0] / length, d[1] / length] : null;
+  };
+  const second = unit(parts[1]);
+  const x = unit(parts[0]) || (second ? [second[1], -second[0]] : [1, 0]);
+  let y = [-x[1], x[0]];
+  if (second && second[0] * y[0] + second[1] * y[1] < 0) y = [-y[0], -y[1]];
+  const origin = resolveCoords(entityIndex, parseRef(parts[2])) || [0, 0];
+  const sx = parseFloatScalar(parts[3]) ?? 1;
+  const sy = parseFloatScalar(parts[4]) ?? sx;
+  return ([a, b]) => [origin[0] + a * sx * x[0] + b * sy * y[0], origin[1] + a * sx * x[1] + b * sy * y[1]];
 }
 
 /** Apply IfcAxis2Placement2D (parts ref or '$') to a 2D polygon. */
@@ -1332,7 +1401,7 @@ function resolveTrimmedCurve2D(entityIndex, parts) {
   let sweep = end - start;
   while (sweep <= 1e-9) sweep += Math.PI * 2;
   while (sweep > Math.PI * 2 + 1e-9) sweep -= Math.PI * 2;
-  const n = Math.max(2, Math.ceil((sweep / (Math.PI * 2)) * CIRCLE_SEGMENTS));
+  const n = Math.max(8, Math.ceil((sweep / (Math.PI * 2)) * CIRCLE_SEGMENTS));
   const local = [];
   for (let i = 0; i <= n; i++) {
     const a = start + (sweep * i) / n;
@@ -1419,7 +1488,7 @@ function resolveCurvePoints2D(entityIndex, curveId, depth = 0) {
     }
 
     // Walk typed segments: IfcLineIndex (straight chain) + IfcArcIndex
-    // (3-point arc, tessellated into ~12 sub-points for smoothness).
+    // (3-point arc, tessellated).
     const segs = parseSegmentList(segRaw);
     const out = [];
     let lastEmittedIdx = null;
@@ -1430,10 +1499,9 @@ function resolveCurvePoints2D(entityIndex, curveId, depth = 0) {
         const p1 = all[indices[0] - 1];
         const p2 = all[indices[1] - 1];
         const p3 = all[indices[2] - 1];
-        const arcPts = tessellateArc2D([p1[0], p1[1]], [p2[0], p2[1]], [p3[0], p3[1]], 12);
-        for (const pt of arcPts) {
-          out.push(pt);
-        }
+        const arcPts = tessellateArc2D([p1[0], p1[1]], [p2[0], p2[1]], [p3[0], p3[1]]);
+        if (indices[0] === lastEmittedIdx) arcPts.shift();
+        out.push(...arcPts, [p3[0], p3[1]]);
         lastEmittedIdx = indices[2];
       } else {
         // Line segment: each point in turn, skipping duplicates of last emitted
@@ -1455,6 +1523,31 @@ function resolveCurvePoints2D(entityIndex, curveId, depth = 0) {
 }
 
 // -------------------- IfcExtrudedAreaSolid --------------------
+
+/** Reverses the winding of a non-indexed geometry (after a mirroring transform). */
+function flipTriangles(geom) {
+  const p = geom.attributes.position.array;
+  for (let i = 0; i + 8 < p.length; i += 9) {
+    for (let k = 0; k < 3; k++) {
+      [p[i + 3 + k], p[i + 6 + k]] = [p[i + 6 + k], p[i + 3 + k]];
+    }
+  }
+}
+
+/** Resolved profile area → THREE.Shape with holes. */
+function profileShape({ outer, holes }) {
+  const trace = (path, points) => {
+    path.moveTo(points[0][0], points[0][1]);
+    for (let i = 1; i < points.length; i++) path.lineTo(points[i][0], points[i][1]);
+    path.closePath();
+    return path;
+  };
+  const shape = trace(new THREE.Shape(), outer);
+  for (const hole of holes) {
+    if (hole.length >= 3) shape.holes.push(trace(new THREE.Path(), hole));
+  }
+  return shape;
+}
 
 /**
  * IFC: IFCEXTRUDEDAREASOLID(SweptArea, Position, ExtrudedDirection, Depth)
@@ -1478,19 +1571,7 @@ export function extrudedAreaSolidToGeometry(entityIndex, expressId) {
   const profile = resolveProfilePoints(entityIndex, profileId);
   if (!profile || profile.outer.length < 3) return null;
 
-  // Build THREE.Shape (with optional holes) and extrude
-  const shape = new THREE.Shape();
-  shape.moveTo(profile.outer[0][0], profile.outer[0][1]);
-  for (let i = 1; i < profile.outer.length; i++) shape.lineTo(profile.outer[i][0], profile.outer[i][1]);
-  shape.closePath();
-  for (const hole of profile.holes) {
-    if (hole.length < 3) continue;
-    const path = new THREE.Path();
-    path.moveTo(hole[0][0], hole[0][1]);
-    for (let i = 1; i < hole.length; i++) path.lineTo(hole[i][0], hole[i][1]);
-    path.closePath();
-    shape.holes.push(path);
-  }
+  const shapes = [profile, ...(profile.more || [])].map(profileShape);
 
   const dir = dirId ? resolveCoords(entityIndex, dirId) : [0, 0, 1];
   const dirVec = new THREE.Vector3(dir[0] || 0, dir[1] || 0, dir[2] || 0);
@@ -1499,19 +1580,20 @@ export function extrudedAreaSolidToGeometry(entityIndex, expressId) {
 
   let geom;
   try {
-    geom = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 12, steps: 1 });
+    geom = new THREE.ExtrudeGeometry(shapes, { depth, bevelEnabled: false, curveSegments: 12, steps: 1 });
   } catch (e) {
     // Some profiles (self-intersecting curves, degenerate shapes) make
     // ExtrudeGeometry throw inside earcut. Skip rather than crash the load.
     return null;
   }
 
-  // ExtrudeGeometry extrudes along +Z in shape-local coords. Rotate so that
-  // the actual ExtrudedDirection becomes the extrusion axis.
-  const z = new THREE.Vector3(0, 0, 1);
-  if (Math.abs(z.dot(dirVec) - 1) > 1e-6) {
-    const q = new THREE.Quaternion().setFromUnitVectors(z, dirVec);
-    geom.applyQuaternion(q);
+  // ExtrudeGeometry extrudes along +Z. The outline stays where it is and only
+  // slides along ExtrudedDirection, so this is a shear, never a rotation
+  // (which would mirror outlines extruded towards -Z).
+  if (dirVec.z < 1 - 1e-12) {
+    if (Math.abs(dirVec.z) < 1e-6) return null;
+    geom.applyMatrix4(new THREE.Matrix4().set(1, 0, dirVec.x, 0, 0, 1, dirVec.y, 0, 0, 0, dirVec.z, 0, 0, 0, 0, 1));
+    if (dirVec.z < 0) flipTriangles(geom);
   }
 
   // Apply IfcAxis2Placement3D for the solid (Position attribute). Keep any
@@ -1552,7 +1634,7 @@ export function revolvedAreaSolidToGeometry(entityIndex, expressId) {
   if (!Number.isFinite(angle) || angle === 0) angle = Math.PI * 2;
   if (!profileId) return null;
   const profile = resolveProfilePoints(entityIndex, profileId);
-  if (!profile || profile.outer.length < 3) return null;
+  if (!profile || profile.more || profile.outer.length < 3) return null;
 
   // Resolve revolution axis: IfcAxis1Placement(Location, Axis). Both live in
   // the solid's Position frame; per spec the axis lies in the profile plane
@@ -1770,11 +1852,13 @@ export function tryExtrudedDifference2D(entityIndex, firstId, secondId) {
   const dir1Id = parseRef(p1[2]);
   const dir2Id = parseRef(p2[2]);
   const depth1 = parseFloatScalar(p1[3]);
-  if (!profile1Id || !profile2Id || !depth1) return null;
+  const depth2 = parseFloatScalar(p2[3]);
+  if (!profile1Id || !profile2Id || !depth1 || !depth2) return null;
 
   const profile1 = resolveProfilePoints(entityIndex, profile1Id);
   const profile2 = resolveProfilePoints(entityIndex, profile2Id);
   if (!profile1 || !profile2 || profile1.outer.length < 3 || profile2.outer.length < 3) return null;
+  if (profile1.more || profile2.more || profile2.holes.length > 0) return null;
 
   // Direction vectors are in each solid's LOCAL frame; default = +Z.
   const dir1 = dir1Id ? resolveCoords(entityIndex, dir1Id) : [0, 0, 1];
@@ -1794,12 +1878,15 @@ export function tryExtrudedDifference2D(entityIndex, firstId, secondId) {
   // The 2D-Boolean shortcut only works if second's extrusion axis (in first's
   // local frame, after applying `rel`) is the same as first's extrusion axis.
   const d2InFirstFrame = d2.clone().transformDirection(rel);
-  if (d2InFirstFrame.dot(d1) < 0.9999) return null;
+  if (d2InFirstFrame.dot(d1) < 1 - 1e-9) return null;
 
   // Translation + rotation in the plane perpendicular to d1. For d1 = +Z this
   // reduces to (tx, ty) translation and a rotation by (cosA, sinA) around Z.
   // We only support that common case; non-Z extrusion axes fall back.
-  if (Math.abs(d1.z - 1) > 1e-3) return null;
+  if (d1.z < 1 - 1e-9 || d2.z < 1 - 1e-9) return null;
+  // Only a cutter that goes all the way through is a hole in the outline.
+  const bottom = rel.elements[14];
+  if (bottom > depth1 * 1e-6 || bottom + depth2 < depth1 * (1 - 1e-6)) return null;
 
   const tx = rel.elements[12];
   const ty = rel.elements[13];
@@ -1813,20 +1900,8 @@ export function tryExtrudedDifference2D(entityIndex, firstId, secondId) {
     sinA * x + cosA * y + ty
   ]).reverse();
 
-  // Build the augmented THREE.Shape: outer from first, holes = first's existing + new.
-  const shape = new THREE.Shape();
-  shape.moveTo(profile1.outer[0][0], profile1.outer[0][1]);
-  for (let i = 1; i < profile1.outer.length; i++) shape.lineTo(profile1.outer[i][0], profile1.outer[i][1]);
-  shape.closePath();
-  const allHoles = [...profile1.holes, holePoints];
-  for (const hole of allHoles) {
-    if (hole.length < 3) continue;
-    const path = new THREE.Path();
-    path.moveTo(hole[0][0], hole[0][1]);
-    for (let i = 1; i < hole.length; i++) path.lineTo(hole[i][0], hole[i][1]);
-    path.closePath();
-    shape.holes.push(path);
-  }
+  if (!polygonInside(holePoints, profile1.outer) || !profile1.holes.every(hole => polygonsApart(hole, holePoints))) return null;
+  const shape = profileShape({ outer: profile1.outer, holes: [...profile1.holes, holePoints] });
 
   let geom;
   try {

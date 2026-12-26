@@ -39,6 +39,7 @@
         }
         const close = dialog.querySelector('.modal-close');
         if (close && !close.getAttribute('aria-label')) {
+            close.setAttribute('data-i18n-aria-label', 'dialog.close');
             close.setAttribute('aria-label', window.i18n?.t?.('dialog.close') || 'Zavřít dialog');
         }
     }

@@ -10,6 +10,7 @@ import { decodeIFCString } from '../parser/ifc-decoder.js';
 import { parseRef } from '../geometry/step-helpers.js';
 import { resolvePlacement } from '../geometry/placement.js';
 import { detectProductTypes } from '../parser/product-detect.js';
+import { SPATIAL_CONTAINER_TYPES } from '../constants.js';
 
 /**
  * Parse a STEP compound numeric list "(50,4,33,500000)" → [50, 4, 33, 500000].
@@ -113,7 +114,7 @@ function computeBboxCenter(entityIndex) {
   const positions = [];
   const productTypes = detectProductTypes(entityIndex);
   for (const t of entityIndex.types()) {
-    if (!productTypes.has(t)) continue;
+    if (!productTypes.has(t) || SPATIAL_CONTAINER_TYPES.has(t)) continue;
     for (const entity of entityIndex.byType(t)) {
       const parts = splitParams(entity.params);
       const placementId = parseRef(parts[5]);

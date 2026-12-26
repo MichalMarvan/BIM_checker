@@ -5,6 +5,20 @@ const require = createRequire(import.meta.url);
 const { IfcAPI, IFCPRODUCT } = require('web-ifc');
 
 const [file, output] = process.argv.slice(2);
+
+/** Volume in world units: local signed volume × determinant of the placement. */
+function meshVolume(vertices, indices, m) {
+  let total = 0;
+  const p = (i, k) => vertices[indices[i] * 6 + k] - vertices[indices[0] * 6 + k];
+  for (let i = 0; i + 2 < indices.length; i += 3) {
+    total += p(i, 0) * (p(i + 1, 1) * p(i + 2, 2) - p(i + 1, 2) * p(i + 2, 1))
+      + p(i, 1) * (p(i + 1, 2) * p(i + 2, 0) - p(i + 1, 0) * p(i + 2, 2))
+      + p(i, 2) * (p(i + 1, 0) * p(i + 2, 1) - p(i + 1, 1) * p(i + 2, 0));
+  }
+  const determinant = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9])
+    + m[8] * (m[1] * m[6] - m[2] * m[5]);
+  return total / 6 * determinant;
+}
 const api = new IfcAPI();
 let model;
 try {
@@ -52,6 +66,8 @@ try {
             if (!point.every(Number.isFinite)) { row.nonfiniteVertices++; continue; }
             for (let k = 0; k < 3; k++) { min[k] = Math.min(min[k], point[k]); max[k] = Math.max(max[k], point[k]); }
           }
+          row.volume = (row.volume || 0) + Math.abs(meshVolume(vertices,
+            api.GetIndexArray(geometry.GetIndexData(), geometry.GetIndexDataSize()), m));
         } finally { geometry.delete(); }
       }
       row.bboxWorld = min.every(Number.isFinite) ? [...min, ...max] : null;

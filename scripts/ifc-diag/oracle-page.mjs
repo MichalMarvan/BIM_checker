@@ -8,9 +8,24 @@ import { extractLengthScale, buildContextScaleMap } from '../../assets/js/3d/ifc
 import { buildEntityGeometry } from '../../assets/js/3d/ifc-engine/geometry/geometry-core.js';
 import { decodeIFCString } from '../../assets/js/3d/ifc-engine/parser/ifc-decoder.js';
 
+/** Signed volume of triangles given as world corners; relative to the first corner for precision. */
+export function volumeMeter() {
+  let origin = null, total = 0;
+  return {
+    add(a, b, c) {
+      origin ||= a;
+      const [ax, ay, az] = a.map((v, k) => v - origin[k]);
+      const [bx, by, bz] = b.map((v, k) => v - origin[k]);
+      const [cx, cy, cz] = c.map((v, k) => v - origin[k]);
+      total += ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx);
+    },
+    get value() { return total / 6; }
+  };
+}
+
 export function measureWorld(result, lengthScale) {
   const box = new THREE.Box3(), point = new THREE.Vector3();
-  let triangles = 0, vertices = 0, nonfiniteVertices = 0;
+  let triangles = 0, vertices = 0, nonfiniteVertices = 0, volume = 0;
   for (const item of result.items) {
     const geometry = item.bufferGeometry, positions = geometry.getAttribute('position');
     if (!positions) continue;
@@ -27,8 +42,13 @@ export function measureWorld(result, lengthScale) {
       if ([point.x, point.y, point.z].every(Number.isFinite)) box.expandByPoint(point);
       else nonfiniteVertices++;
     }
+    const index = geometry.getIndex(), count = index?.count ?? positions.count, meter = volumeMeter();
+    const corner = i => point.fromBufferAttribute(positions, index ? index.getX(i) : i)
+      .applyMatrix4(matrix).multiplyScalar(lengthScale).toArray();
+    for (let i = 0; i + 2 < count; i += 3) meter.add(corner(i), corner(i + 1), corner(i + 2));
+    volume += Math.abs(meter.value);
   }
-  return { vertices, triangles, nonfiniteVertices,
+  return { vertices, triangles, nonfiniteVertices, volume,
     bboxWorld: box.isEmpty() ? null : [...box.min.toArray(), ...box.max.toArray()] };
 }
 
@@ -52,7 +72,9 @@ export async function diagnoseOracle(token) {
         if (/^'(?:[^']|'')*'$/.test(p[0] || '')) row.guid = decodeIFCString(p[0].slice(1, -1).replace(/''/g, "'"));
         if (HIDDEN_PRODUCT_TYPES.has(type)) row.status = 'VIEWER_HIDDEN';
         else {
+          const started = performance.now();
           result = buildEntityGeometry(index, entity.expressId);
+          row.buildMs = performance.now() - started;
           if (result) {
             Object.assign(row, measureWorld(result, lengthScale));
             const d = result.diagnostics;

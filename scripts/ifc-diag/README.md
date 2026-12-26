@@ -140,7 +140,7 @@ artefakty, počty a shodu hashů 80 modulů enginu, harnessu a vstupů před/po 
 syntetické neshody rotovaných map (nejsou součástí korpusových 21 odchylek).
 
 Web-ifc je nezávislá implementace, nikoli certifikovaná pravda. Shoda bbox
-neověřuje povrch, topologii, otvory, objem, normály ani úplnost geometrií,
+neověřuje povrch, topologii, normály ani úplnost geometrií (objem ano),
 které nevrátil ani jeden engine. Test také neověřuje georeferenci. Podklady:
 [web-ifc API](https://thatopen.github.io/engine_web-ifc/docs/classes/web-ifc.IfcAPI.html),
 [skládání flatMesh](https://github.com/ThatOpen/engine_web-ifc/blob/main/src/cpp/web-ifc/geometry/IfcGeometryProcessor.cpp).

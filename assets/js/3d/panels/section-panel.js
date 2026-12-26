@@ -5,18 +5,17 @@
 // Plus per-plane offset slider, flip, visibility, DXF export.
 
 import { buildDxf } from './dxf-export.js';
+import { tr } from '../i18n.js';
 
-const MODES = {
-  face: { icon: '▱', label: 'Plochou', hint: 'Klikněte na plochu — řez se položí přesně do ní.' },
-  edge: { icon: '⊥', label: 'Kolmo k hraně', hint: 'Najeďte na hranu a klikněte — řez bude kolmý na hranu.' },
-  vertical: { icon: '⊟', label: 'Svislý k hraně', hint: 'Najeďte na hranu a klikněte — svislý řez kolmý na půdorysný směr hrany.' },
-};
+const MODES = { face: '▱', edge: '⊥', vertical: '⊟' };
+const modeName = id => tr(`viewer3d.section.mode.${id}`);
+const modeHint = id => tr(`viewer3d.section.hint.${id}`);
 
 export default class SectionPanel {
   constructor({ engine, host, titleEl }) {
     this.engine = engine;
     this.host = host;
-    titleEl.textContent = 'Řez modelem';
+    titleEl.textContent = tr('viewer3d.section.title');
     this._msg = null;
     this._mode = null;       // active pick mode id | null
     this._pickCleanup = null;
@@ -136,24 +135,24 @@ export default class SectionPanel {
     const msg = this._msg;
     this._msg = null;
 
-    const modeBtns = Object.entries(MODES).map(([id, m]) => `
+    const modeBtns = Object.entries(MODES).map(([id, icon]) => `
       <button class="v3d-panel__btn v3d-panel__btn--sm ${this._mode === id ? 'v3d-panel__btn--primary' : ''}"
-              data-mode="${id}" title="${m.hint}">${m.icon} ${m.label}</button>`).join('');
+              data-mode="${id}" title="${modeHint(id)}">${icon} ${modeName(id)}</button>`).join('');
 
     this.host.innerHTML = `
       <div class="v3d-panel__section">
-        <h4>Nová rovina řezu</h4>
+        <h4>${tr('viewer3d.section.newPlane')}</h4>
         <div class="v3d-panel__pills">${modeBtns}</div>
-        <p class="v3d-panel__hint" data-role="hint">${this._mode ? MODES[this._mode].hint : 'Vyberte způsob zadání roviny.'}</p>
+        <p class="v3d-panel__hint" data-role="hint">${this._mode ? modeHint(this._mode) : tr('viewer3d.section.pickMode')}</p>
       </div>
       <div data-role="status">${msg ? `<div class="v3d-panel__msg v3d-panel__msg--${msg.type}">${escapeHtml(msg.text)}</div>` : ''}</div>
       <hr class="v3d-panel__divider" />
       <div class="v3d-panel__section">
-        <h4>Roviny <span class="v3d-panel__badge">${planes.length}</span></h4>
+        <h4>${tr('viewer3d.section.planes')} <span class="v3d-panel__badge">${planes.length}</span></h4>
         ${planes.length === 0 ? `
           <div class="v3d-panel__empty">
             <div class="v3d-panel__empty-icon">✂️</div>
-            <p>Žádné roviny řezu.<br>Vyberte způsob zadání a klikněte do modelu.</p>
+            <p>${tr('viewer3d.section.empty')}</p>
           </div>
         ` : `
           ${planes.map((p) => {
@@ -161,17 +160,17 @@ export default class SectionPanel {
             return `
               <div class="v3d-panel__item" data-plane="${p.id}">
                 <div class="v3d-panel__item-main">
-                  <div class="v3d-panel__item-title">${escapeHtml(p.name || '#' + p.id)}</div>
-                  <div class="v3d-panel__item-sub">offset ${(p.offset ?? 0).toFixed(2)} m${visible ? '' : ' · skrytá'}</div>
+                  <div class="v3d-panel__item-title">${escapeHtml(p.name || tr('viewer3d.section.planeName', { n: p.number }))}</div>
+                  <div class="v3d-panel__item-sub">${tr('viewer3d.section.offset')} ${(p.offset ?? 0).toFixed(2)} m${visible ? '' : ` · ${tr('viewer3d.common.hidden')}`}</div>
                 </div>
-                <button class="v3d-panel__item-btn" data-act="flip" data-id="${p.id}" title="Otočit směr řezu">↔</button>
-                <button class="v3d-panel__item-btn" data-act="vis" data-id="${p.id}" title="${visible ? 'Skrýt rovinu' : 'Zobrazit rovinu'}">${visible ? '●' : '◌'}</button>
-                <button class="v3d-panel__item-btn" data-act="dxf" data-id="${p.id}" title="Exportovat křivky řezu do DXF">⇣</button>
-                <button class="v3d-panel__item-btn v3d-panel__item-btn--danger" data-act="rm" data-id="${p.id}" title="Odebrat rovinu">✕</button>
+                <button class="v3d-panel__item-btn" data-act="flip" data-id="${p.id}" title="${tr('viewer3d.section.flip')}">↔</button>
+                <button class="v3d-panel__item-btn" data-act="vis" data-id="${p.id}" title="${visible ? tr('viewer3d.common.hide') : tr('viewer3d.common.show')}">${visible ? '●' : '◌'}</button>
+                <button class="v3d-panel__item-btn" data-act="dxf" data-id="${p.id}" title="${tr('viewer3d.section.exportDxf')}">⇣</button>
+                <button class="v3d-panel__item-btn v3d-panel__item-btn--danger" data-act="rm" data-id="${p.id}" title="${tr('viewer3d.section.remove')}">✕</button>
               </div>`;
           }).join('')}
-          <button class="v3d-panel__btn v3d-panel__btn--sm v3d-panel__btn--danger" data-act="clear">✕ Odebrat všechny</button>
-          <p class="v3d-panel__hint">Táhni za rukojeť ✂ uprostřed roviny pro posun řezu. ⇣ stáhne křivky řezu jako DXF.</p>
+          <button class="v3d-panel__btn v3d-panel__btn--sm v3d-panel__btn--danger" data-act="clear">✕ ${tr('viewer3d.section.removeAll')}</button>
+          <p class="v3d-panel__hint">${tr('viewer3d.section.dragHint')}</p>
         `}
       </div>
     `;
@@ -201,7 +200,7 @@ export default class SectionPanel {
   _startPick() {
     this._stopPick();
     const canvas = this._canvas();
-    if (!canvas) { this._setStatus('Plátno vieweru nenalezeno — načtěte model.', 'warn'); return; }
+    if (!canvas) { this._setStatus(tr('viewer3d.section.noCanvas'), 'warn'); return; }
 
     const onMove = (e) => {
       const x = e.clientX, y = e.clientY;
@@ -218,21 +217,21 @@ export default class SectionPanel {
       const x = e.clientX, y = e.clientY;
       if (this._mode === 'face') {
         const f = this.engine.pickFace?.(x, y);
-        if (!f || !f.normal) { this._setStatus('Mimo plochu — klikněte na povrch prvku.', 'warn'); this._render(); return; }
+        if (!f || !f.normal) { this._setStatus(tr('viewer3d.section.offFace'), 'warn'); return; }
         this.engine.addSectionPlane(f.point, f.normal);
-        this._finish('Řez položen do plochy.');
+        this._finish(tr('viewer3d.section.facePlaced'));
       } else {
         const edge = this.engine.pickEdgeAt?.(x, y);
-        if (!edge) { this._setStatus('Mimo hranu — najeďte přesně na hranu prvku.', 'warn'); this._render(); return; }
+        if (!edge) { this._setStatus(tr('viewer3d.common.offEdge'), 'warn'); return; }
         let normal = edge.tangent;
         if (this._mode === 'vertical') {
           const [tx, , tz] = edge.tangent;
           const len = Math.hypot(tx, tz);
-          if (len < 1e-6) { this._setStatus('Hrana je svislá — svislý řez na ni nelze sestrojit.', 'warn'); this._render(); return; }
+          if (len < 1e-6) { this._setStatus(tr('viewer3d.section.verticalEdge'), 'warn'); return; }
           normal = [tx / len, 0, tz / len];   // horizontal → vertical cutting plane
         }
         this.engine.addSectionPlane(edge.point, normal);
-        this._finish(this._mode === 'vertical' ? 'Svislý řez kolmý na hranu vytvořen.' : 'Řez kolmý na hranu vytvořen.');
+        this._finish(this._mode === 'vertical' ? tr('viewer3d.section.verticalPlaced') : tr('viewer3d.section.edgePlaced'));
       }
     };
 
@@ -267,13 +266,13 @@ export default class SectionPanel {
 
   async _exportDxf(planeId) {
     if (typeof this.engine.computeSectionCurves !== 'function') {
-      this._setStatus('Výpočet křivek řezu není v tomto prostředí dostupný.', 'warn');
+      this._setStatus(tr('viewer3d.section.noCurves'), 'warn');
       return;
     }
     try {
       const curves = this.engine.computeSectionCurves(planeId);
       if (!curves || curves.length === 0) {
-        this._setStatus('Žádné křivky — rovina nejspíš neprotíná geometrii.', 'warn');
+        this._setStatus(tr('viewer3d.section.noIntersection'), 'warn');
         return;
       }
       const plane = (this.engine.getSectionPlanes() || []).find((p) => p.id === planeId);
@@ -290,20 +289,14 @@ export default class SectionPanel {
       a.download = `section-${planeId}.dxf`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-      this._setStatus(`DXF staženo (${curves.length} ${plural(curves.length, 'křivka', 'křivky', 'křivek')}).`, 'ok');
+      this._setStatus(tr('viewer3d.section.dxfDone', { n: curves.length }), 'ok');
     } catch (e) {
       console.error(e);
-      this._setStatus(`Export DXF selhal: ${e.message}`, 'err');
+      this._setStatus(tr('viewer3d.common.dxfFailed', { error: e.message }), 'err');
     }
   }
 
   destroy() { this._stopPick(); if (this._dragCleanup) this._dragCleanup(); }
-}
-
-function plural(n, one, few, many) {
-  if (n === 1) return one;
-  if (n >= 2 && n <= 4) return few;
-  return many;
 }
 
 function escapeHtml(s) {

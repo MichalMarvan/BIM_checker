@@ -13,8 +13,9 @@ import { detectProductTypes } from '../parser/product-detect.js';
 import { extractFeatureEdges } from '../geometry/mesh-types.js';
 import { HIDDEN_PRODUCT_TYPES } from '../constants.js';
 import { selectAt, isPickable, isClippedOut } from './selection.js';
-import { buildMergedModel, mergedElementBox, extractElementGeometry, resolveMergedFace } from './merged-model.js';
-import { bboxFromPoints } from './points-bbox.js';
+import { buildMergedModel, extractElementGeometry, resolveMergedFace } from './merged-model.js';
+import { alignmentToScene, bboxFromPoints } from './points-bbox.js';
+import { selectionBox } from './selection-box.js';
 import { worldToIfcFrame } from '../coords/federation.js';
 
 /**
@@ -141,7 +142,7 @@ import { TerrainVisuals } from './terrain.js';
 import { AlignmentVisuals } from './alignment-visuals.js';
 import { StationSectionVisuals } from './station-section-visuals.js';
 import { parseLandXmlAlignments } from '../alignment/landxml-parser.js';
-import { sampleAlignment, pointAtStation } from '../alignment/discretize.js';
+import { sampleAlignment, pointAtStation, stationRange } from '../alignment/discretize.js';
 import { distance, angle, polygonArea } from './measure-math.js';
 import { MeasureRegistry } from './measure-registry.js';
 import { transformPointByMatrix } from '../state/local-transform.js';
@@ -1501,8 +1502,8 @@ export class ViewerCore {
    * a najede na vzdálenost. Prázdná/neznámá osa → bez efektu.
    */
   focusAlignment(alignmentId) {
-    const points = this.getAlignmentPolyline(alignmentId);
-    const box = bboxFromPoints(points);
+    const anchor = this._anchorOrZero();
+    const box = bboxFromPoints(this.getAlignmentPolyline(alignmentId).map(p => alignmentToScene(p, anchor)));
     if (!box) return;
     const center = new THREE.Vector3(box.center[0], box.center[1], box.center[2]);
     // Rovná/krátká osa má maxDim blízko 0 — podlaha zabrání nulové vzdálenosti.
@@ -2556,7 +2557,7 @@ export class ViewerCore {
     const n = Array.isArray(normal) ? normal.slice() : [normal.x, normal.y, normal.z];
     const id = `sp_${++this._sectionIdCounter}`;
     const entry = {
-      id, name: `Řez ${this._sectionIdCounter}`,
+      id, number: this._sectionIdCounter, name: null,
       point: p, normal: n, offset: 0, visible: true,
       plane: this._buildPlane(p, n, 0),
     };
@@ -2604,7 +2605,7 @@ export class ViewerCore {
   /** Returns shallow copy of plane list (no THREE.Plane refs leaked). */
   getSectionPlanes() {
     return this._sectionPlanesList.map(p => ({
-      id: p.id, name: p.name, point: [...p.point], normal: [...p.normal],
+      id: p.id, number: p.number, name: p.name, point: [...p.point], normal: [...p.normal],
       offset: p.offset, visible: p.visible,
     }));
   }
@@ -3454,17 +3455,13 @@ export class ViewerCore {
    * @param {number} expressId
    */
   focusEntity(modelId, expressId) {
-    const mesh = this._findMesh(modelId, expressId);
-    let box = null;
-    if (mesh) {
-      box = new THREE.Box3().setFromObject(mesh);
-    } else {
-      const m = this._models.get(modelId);
-      if (m && m.merged && m.meshes[0]) {
-        box = mergedElementBox(m.meshes[0], m.mergedTable, Number(expressId));
-      }
-    }
-    if (!box || box.isEmpty()) return;
+    this.focusEntities([{ modelId, expressId }]);
+  }
+
+  /** Aim the camera at all given elements together. */
+  focusEntities(items) {
+    const box = selectionBox(this._models, items);
+    if (!box) return;
 
     const center = box.getCenter(new THREE.Vector3());
     const size = box.getSize(new THREE.Vector3());
@@ -3631,13 +3628,13 @@ export class ViewerCore {
   getAlignments() {
     const out = [];
     for (const [id, a] of this._alignments) {
-      const stations = a.sampled.stations;
+      const { min, max } = stationRange(a.sampled);
       out.push({
         id,
         name: a.meta.name,
         length: a.meta.length,
-        staStart: stations[0] || 0,
-        staEnd: stations[stations.length - 1] || 0,
+        staStart: min,
+        staEnd: max,
         elementCount: a.meta.elements.length,
         hasProfile: !!a.meta.verticalProfile,
       });
@@ -3645,7 +3642,7 @@ export class ViewerCore {
     return out;
   }
 
-  /** Returns full polyline points for an alignment (world coords, IFC Z-up). */
+  /** Returns full polyline points for an alignment (IFC axes, Z-up; see alignmentToScene). */
   getAlignmentPolyline(alignmentId) {
     const a = this._alignments.get(alignmentId);
     return a ? a.sampled.points.map(p => [...p]) : [];
@@ -3825,11 +3822,8 @@ export class ViewerCore {
     // Alignment frame (X=East, Y=North, Z=Elev) → world frame after the
     // -π/2 X rotation applied by alignment-visuals (matches IFC model group)
     // + federation anchor (bake): alignment (x, y, z) → world (x, z, -y) − anchor
-    const [ax, ay, az] = this._anchorOrZero();
-    const [px, py, pz] = sp.point;
-    const [tx, ty, tz] = sp.tangent;
-    const worldPoint = [px - ax, pz - ay, -py - az];
-    const worldTangent = [tx, tz, -ty];
+    const worldPoint = alignmentToScene(sp.point, this._anchorOrZero());
+    const worldTangent = alignmentToScene(sp.tangent);
 
     let normal;
     if (perpType === '3d') {
@@ -3873,15 +3867,13 @@ export class ViewerCore {
     const a = this._alignments.get(alignmentId);
     if (!a) return null;
     const items = [];
-    const [ax, ay, az] = this._anchorOrZero();
+    const anchor = this._anchorOrZero();
     for (const station of stations || []) {
       const sp = pointAtStation(a.sampled, station);
       if (!sp) continue;
       // alignment (x, y, z) → world (x, z, -y) − anchor — shodně s createSectionAtStation
-      const [px, py, pz] = sp.point;
-      const [tx, ty, tz] = sp.tangent;
-      const worldPoint = [px - ax, pz - ay, -py - az];
-      const worldTangent = [tx, tz, -ty];
+      const worldPoint = alignmentToScene(sp.point, anchor);
+      const worldTangent = alignmentToScene(sp.tangent);
       // 'plan' normála: půdorysná projekce tečny (zahození world Y)
       const [ta, _tb, tc] = worldTangent;
       const len = Math.hypot(ta, tc);

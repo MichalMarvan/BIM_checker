@@ -509,4 +509,12 @@ Cíl: viewer a parser správně podle buildingSMART; postup = validace → viewe
 - [x] bSDD proxy, nestabilní testy přístupnosti a e2e
 - [ ] Přenést opravu exportu do `master` (web má tytéž chyby)
 
+## 3D viewer: dokončení viditelných nástrojů ✅ (2026-12-26)
+- [x] Otvory a booleany ve všech tělesech, objemy porovnány s web-ifc a OpenCascade; pipeline v12
+- [x] Terén v `IfcSite`, stavby IFC 4.3 ve stromu, staničení se skoky (IFC i LandXML)
+- [x] Zaměření osy, měření plochy, popisky řezů, texty viditelných panelů česky i anglicky
+- [x] Skryté nástroje projity beze změny, stav a místo na poznámky v `docs/3D_SKRYTE_NASTROJE.md`
+- [ ] Zapínat skryté nástroje po jednom podle poznámek
+- [ ] Zbývá: spline plochy v advanced brep, sklon přírub, složené profily v rotačních tělesech, ADD2 EXPRESS pro IFC4X3, strop 512 MiB na stránkách validátoru a IDS
+
 Branch: 3d-viewer-integration

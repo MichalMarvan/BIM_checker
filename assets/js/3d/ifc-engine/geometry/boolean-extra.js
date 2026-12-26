@@ -1012,7 +1012,7 @@ function repairTJunctions(positions, indices, planes, eps) {
  * longest edge): Float32 noise slivers along plane intersections. Real faces
  * of any thickness above it survive.
  */
-function dropSlivers(positions, indices, minHeight) {
+export function dropSlivers(positions, indices, minHeight) {
   const p = positions;
   const kept = [];
   for (let t = 0; t + 2 < indices.length; t += 3) {
@@ -1084,7 +1084,7 @@ function weldIndices(positions, indices, tol) {
 }
 
 /** Double positions relative to `origin` → BufferGeometry re-centred in doubles, welded, creased normals. */
-function buildGeometry(allPositions, rawIndices, origin, eps) {
+export function buildGeometry(allPositions, rawIndices, origin, eps) {
   const welded = weldIndices(allPositions, rawIndices, Math.max(1e-4, eps));
   if (welded.length < 3) {
     return null;

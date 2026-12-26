@@ -121,7 +121,7 @@ function resolveFirstOperand(entityIndex, id, buildLeafGeometry, depth) {
  * @returns {{ keepPlane: {n: THREE.Vector3, o: THREE.Vector3}, boundary: null | {matrix, polygon: number[][]} } | null}
  * keepPlane: points with (p − o)·n > 0 are kept (material NOT removed).
  */
-function resolveHalfSpace(entityIndex, entity) {
+export function resolveHalfSpace(entityIndex, entity) {
   const parts = splitParams(entity.params);
   const surfaceId = parseRef(parts[0]);
   const agreement = (parts[1] || '').trim();

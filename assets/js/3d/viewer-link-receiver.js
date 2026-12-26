@@ -19,6 +19,8 @@
    =========================================== */
 
 // Sdílené konstanty — musí být totožné s viewer-link.js (T2).
+import { tr } from './i18n.js';
+
 const CHANNEL = 'bim-3d-viewer-link';           // BroadcastChannel jméno
 const WINDOW_NAME = 'bim-3d-viewer';            // jméno okna 3D vieweru
 const HANDOFF_PARAM = 'handoff';                // URL parametr s klíčem handoffu
@@ -52,7 +54,7 @@ let activeValidation = null; // { chip: HTMLElement|null, dimmed: Array<{modelId
  */
 export function initViewerLink({ getEngine, loadFileByMeta, getLoadedModels, setStatus, onMissingFile }) {
     if (typeof getEngine !== 'function') {
-        console.warn('[viewer-link-receiver] chybí getEngine — přijímací strana nespuštěna');
+        console.warn('[viewer-link-receiver] getEngine is missing, the receiver is not running');
         return;
     }
     const status = (typeof setStatus === 'function') ? setStatus : () => {};
@@ -77,7 +79,7 @@ export function initViewerLink({ getEngine, loadFileByMeta, getLoadedModels, set
             return runAction(payload, { engine, loadFileByMeta, getLoadedModels, status, onMissingFile });
         }).catch((err) => {
             console.error('[viewer-link-receiver] runAction selhal:', err);
-            status('✗ Akce z tabulky/validátoru selhala', 'error');
+            status(tr('viewer3d.link.failed'), 'error');
         });
         return queue;
     };
@@ -95,12 +97,12 @@ export function initViewerLink({ getEngine, loadFileByMeta, getLoadedModels, set
             try {
                 channel.postMessage({ type: 'ack', id: msg.id });
             } catch (e) {
-                console.warn('[viewer-link-receiver] ack se nepodařilo odeslat:', e);
+                console.warn('[viewer-link-receiver] ack could not be sent:', e);
             }
             runActionQueued(msg.payload);
         };
     } catch (e) {
-        console.warn('[viewer-link-receiver] BroadcastChannel nedostupný:', e);
+        console.warn('[viewer-link-receiver] BroadcastChannel is not available:', e);
     }
 
     // --- Boot handoff ---
@@ -138,7 +140,7 @@ function readBootPayload() {
         localStorage.removeItem(key);
         return JSON.parse(raw);
     } catch (e) {
-        console.warn('[viewer-link-receiver] neplatný boot payload:', e);
+        console.warn('[viewer-link-receiver] invalid boot payload:', e);
         return null;
     }
 }
@@ -154,8 +156,8 @@ async function runAction(payload, ctx) {
     const { status } = ctx;
 
     if (payload.version !== 1) {
-        console.warn('[viewer-link-receiver] neznámá verze payloadu:', payload.version);
-        status('⚠ Neznámá verze akce z tabulky/validátoru', 'error');
+        console.warn('[viewer-link-receiver] unknown payload version:', payload.version);
+        status(tr('viewer3d.link.version'), 'error');
         return;
     }
 
@@ -172,8 +174,8 @@ async function runAction(payload, ctx) {
         return;
     }
 
-    console.warn('[viewer-link-receiver] neznámý mód akce:', payload.mode);
-    status('⚠ Neznámý typ akce z tabulky/validátoru', 'error');
+    console.warn('[viewer-link-receiver] unknown action mode:', payload.mode);
+    status(tr('viewer3d.link.mode'), 'error');
 }
 
 /** Normalizuje id na string; null/undefined/'' vrací jako '' (= chybí). */
@@ -222,7 +224,7 @@ async function ensureFiles(files, ctx) {
             return storageFiles;
         }
         if (!window.BIMStorage) {
-            console.warn('[viewer-link-receiver] BIMStorage není dostupné');
+            console.warn('[viewer-link-receiver] BIMStorage is not available');
             storageFiles = [];
             return storageFiles;
         }
@@ -255,13 +257,13 @@ async function ensureFiles(files, ctx) {
                 || (!fileId && fileName ? list.find(f => f.name === fileName) : null)
                 || null;
         } catch (e) {
-            console.warn('[viewer-link-receiver] čtení storage selhalo:', e);
+            console.warn('[viewer-link-receiver] reading storage failed:', e);
         }
 
         if (!meta) {
-            console.warn('[viewer-link-receiver] soubor není ve storage:', fileName || fileId);
+            console.warn('[viewer-link-receiver] file is not in storage:', fileName || fileId);
             missing.push(fileName || fileId);
-            status(`Soubor ${fileName || fileId} není ve storage — načti ho ručně přes Storage`, 'error');
+            status(tr('viewer3d.link.missing', { file: fileName || fileId }), 'error');
             try {
                 ctx.onMissingFile?.(file);
             } catch { /* UI fallback nesmí zrušit handoff */ }
@@ -271,8 +273,8 @@ async function ensureFiles(files, ctx) {
         try {
             await loadFileByMeta(meta);
         } catch (e) {
-            console.warn('[viewer-link-receiver] načtení souboru selhalo:', fileName || fileId, e);
-            status(`Soubor ${meta.name || fileName} se nepodařilo načíst`, 'error');
+            console.warn('[viewer-link-receiver] loading the file failed:', fileName || fileId, e);
+            status(tr('viewer3d.link.loadFailed', { file: meta.name || fileName }), 'error');
         }
     }
 
@@ -343,23 +345,16 @@ async function applyElementMode(payload, modelsByFile, ctx) {
 
     if (items.length === 0) {
         status(modelsByFile.missing?.length
-            ? `Soubor ${modelsByFile.missing.join(', ')} není ve storage — načti ho ručně přes Storage`
-            : 'Prvek z tabulky se v modelu nenašel', 'error');
+            ? tr('viewer3d.link.missing', { file: modelsByFile.missing.join(', ') })
+            : tr('viewer3d.link.notFound'), 'error');
         return;
     }
 
     engine.selectEntities(items, 'replace');
-    // Jeden prvek → zaostři na něj; více → zaostři na první (fit-to-selection
-    // API zatím není, focus prvního je konzistentní s entity-bar chováním).
-    const first = items[0];
-    try {
-        engine.focusEntity(first.modelId, first.expressId);
-    } catch (e) {
-        console.warn('[viewer-link-receiver] focusEntity selhal:', e);
-    }
+    engine.focusEntities(items);
 
     const fromValidator = payload.source === 'validator';
-    status(fromValidator ? 'Prvek zvýrazněn z validátoru' : 'Prvek zvýrazněn z tabulky', 'success');
+    status(tr(fromValidator ? 'viewer3d.link.fromValidator' : 'viewer3d.link.fromTable'), 'success');
 }
 
 /**
@@ -396,7 +391,7 @@ async function applyValidationMode(payload, modelsByFile, ctx) {
         } // jen pass/fail, ostatní statusy ignoruj
         const modelId = modelIdForElement(it, modelsByFile);
         if (!modelId) {
-            console.warn('[viewer-link-receiver] pro validovaný prvek nenalezen model:', it.fileName || it.fileId);
+            console.warn('[viewer-link-receiver] no model for the validated element:', it.fileName || it.fileId);
             continue;
         }
         if (!guidStatusByModel.has(modelId)) {
@@ -441,8 +436,8 @@ async function applyValidationMode(payload, modelsByFile, ctx) {
 
     if (highlightItems.length === 0) {
         status(modelsByFile.missing?.length
-            ? `Soubor ${modelsByFile.missing.join(', ')} není ve storage — načti ho ručně přes Storage`
-            : 'Validované prvky se v modelu nenašly', 'error');
+            ? tr('viewer3d.link.missing', { file: modelsByFile.missing.join(', ') })
+            : tr('viewer3d.link.validatedNotFound'), 'error');
         return;
     }
 
@@ -468,7 +463,7 @@ async function applyValidationMode(payload, modelsByFile, ctx) {
                 // potřebujeme VŠECHNY prvky modelu, jinak by část zůstala nesehnaná.
                 hits = engine.search({ modelId, limit: 1e9 }) || [];
             } catch (e) {
-                console.warn('[viewer-link-receiver] search (ztlumení) selhal:', e);
+                console.warn('[viewer-link-receiver] search (dimming) failed:', e);
             }
             for (const h of hits) {
                 if (set.has(h.expressId)) {
@@ -484,7 +479,7 @@ async function applyValidationMode(payload, modelsByFile, ctx) {
                 engine.setEntityOpacity(others, DIM_ALPHA);
                 dimmed.push(...others);
             } catch (e) {
-                console.warn('[viewer-link-receiver] setEntityOpacity (ztlumení) selhal:', e);
+                console.warn('[viewer-link-receiver] setEntityOpacity (dimming) failed:', e);
             }
         }
     }
@@ -497,7 +492,7 @@ async function applyValidationMode(payload, modelsByFile, ctx) {
         onCancel: () => clearValidationDisplay(engine),
     });
 
-    status(`Validace: ${passCount} ✓ / ${failCount} ✗`, 'success');
+    status(`${tr('viewer3d.link.validation')}: ${passCount} ✓ / ${failCount} ✗`, 'success');
 }
 
 /**
@@ -524,7 +519,7 @@ function clearValidationDisplay(engine) {
         try {
             engine?.clearHighlights?.();
         } catch (e) {
-            console.warn('[viewer-link-receiver] clearHighlights (úklid) selhal:', e);
+            console.warn('[viewer-link-receiver] clearHighlights (cleanup) failed:', e);
         }
     }
 }
@@ -537,7 +532,7 @@ function clearValidationDisplay(engine) {
 function buildValidationChip({ title, passCount, failCount, notFoundCount, dimSkipped, onCancel }) {
     const host = document.querySelector('.v3d-canvas-host');
     if (!host) {
-        console.warn('[viewer-link-receiver] canvas host nenalezen — legenda se nezobrazí');
+        console.warn('[viewer-link-receiver] no canvas host, the legend is not shown');
         return null;
     }
 
@@ -553,12 +548,12 @@ function buildValidationChip({ title, passCount, failCount, notFoundCount, dimSk
 
     const counts = document.createElement('span');
     counts.className = 'v3d-validation-chip__counts';
-    let text = `Validace: ${passCount} ✓ · ${failCount} ✗`;
+    let text = `${tr('viewer3d.link.validation')}: ${passCount} ✓ · ${failCount} ✗`;
     if (notFoundCount > 0) {
-        text += ` (${notFoundCount} nenalezeno)`;
+        text += ` (${tr('viewer3d.link.countMissing', { n: notFoundCount })})`;
     }
     if (dimSkipped) {
-        text += ' (ztlumení vynecháno — velký model)';
+        text += ` (${tr('viewer3d.link.dimSkipped')})`;
     }
     counts.textContent = text;
     chip.appendChild(counts);
@@ -566,7 +561,7 @@ function buildValidationChip({ title, passCount, failCount, notFoundCount, dimSk
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'v3d-validation-chip__close';
-    btn.textContent = '✕ Zrušit';
+    btn.textContent = `✕ ${tr('viewer3d.pickerCancel')}`;
     btn.addEventListener('click', () => {
         onCancel?.();
     });

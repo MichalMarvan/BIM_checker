@@ -32,6 +32,12 @@ export function bboxDeviation(ours, reference, threshold = 0.01) {
     exceedsThreshold: referenceDiagonal > 0 ? Math.max(diagonalRelative, centerRelative) > threshold : null };
 }
 
+/** Relative volume difference, null when either side has no measurable volume (surfaces, lines). */
+export function volumeDeviation(ours, reference) {
+  if (!Number.isFinite(ours) || !Number.isFinite(reference) || Math.max(ours, reference) < 1e-9) return null;
+  return Math.abs(ours - reference) / Math.max(ours, reference);
+}
+
 export function compareProducts(ours, reference, threshold = 0.01) {
   const group = rows => {
     const groups = new Map();
@@ -53,7 +59,8 @@ export function compareProducts(ours, reference, threshold = 0.01) {
         ar?.status === 'PRODUCT_ERROR' || br?.status === 'PRODUCT_ERROR') continue;
     if (ar && validGeometry(ar) && br && validGeometry(br)) {
       result.matched.push({ guid, ifcType: ar.ifcType, webIfcType: br.ifcType,
-        ours: ar, webIfc: br, ...bboxDeviation(ar.bboxWorld, br.bboxWorld, threshold) });
+        ours: ar, webIfc: br, volumeRelative: volumeDeviation(ar.volume, br.volume),
+        ...bboxDeviation(ar.bboxWorld, br.bboxWorld, threshold) });
     } else if (ar && validGeometry(ar)) result.onlyOurs.push({ ...ar, counterpart: br || null });
     else if (br && validGeometry(br)) result.onlyWebIfc.push({ ...br, counterpart: ar || null });
   }
@@ -143,7 +150,8 @@ function webIfc(file, output, log, timeout) {
 const compact = row => ({ guid: row.guid, ifcType: row.ifcType, expressId: row.ours.expressId,
   webIfcExpressId: row.webIfc.expressId, diagonalRelative: row.diagonalRelative,
   centerRelative: row.centerRelative, centerDistance: row.centerDistance, score: row.score,
-  exceedsThreshold: row.exceedsThreshold });
+  exceedsThreshold: row.exceedsThreshold, volumeRelative: row.volumeRelative ?? null,
+  volumes: [row.ours.volume ?? null, row.webIfc.volume ?? null], buildMs: row.ours.buildMs ?? null });
 
 function aggregate(files) {
   const totals = { files: files.length, completedFiles: 0, fileErrors: 0, matched: 0, overThreshold: 0,
@@ -189,7 +197,7 @@ function markdown(report, details) {
     '- web-ifc is an independent implementation, not certified ground truth. Preview schema aliases are rejected.',
     '- Our product selection follows geometry-page.mjs; hidden types are recorded without building geometry. Reference selection includes all schema IfcProduct subtypes.',
     '- Duplicate/missing GUIDs and invalid products are reported separately, never paired arbitrarily. Zero-diagonal references have null relative deviations.',
-    '- Bbox centre/diagonal agreement does not prove equal extents, topology, openings, volume, normals, or surfaces.', '');
+    '- Bbox and volume agreement does not prove equal topology, normals, or surfaces. web-ifc also subtracts openings whose representation is `Reference`, which the body already contains.', '');
   return lines.join('\n');
 }
 
