@@ -13,6 +13,10 @@
 - CSP stále povoluje inline skripty a styly kvůli legacy event handlerům.
 - Úpravy standardních IFC PSet/property názvů mohou vytvořit model nekompatibilní
   s navazujícími nástroji; export proto vyžaduje vědomé rozhodnutí uživatele.
+- IDS editor omezení, která neumí upravit (délky, více patternů, kombinace),
+  jen zobrazuje a při uložení je zachová beze změny.
+- BCF export (2.1) neobsahuje snímek pohledu; aplikace nezná uživatele, proto je
+  autorem nových témat „BIM Checker“. Zorné pole mimo 45–60° se ořízne podle XSD.
 - buildingSMART corpus test je implementační konformance test, nikoli formální
   certifikace produktu.
 - Nezávislá diferenciální validace proti druhému IDS enginu a široký veřejně

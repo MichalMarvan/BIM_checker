@@ -51,20 +51,21 @@ window.IfcParams = (function() {
     }
 
     function decodeIFCString(value) {
-        if (!value) return value;
-        value = value.replace(/\\S\\(.)/g, (match, character) => String.fromCharCode(character.charCodeAt(0) + 128));
-        value = value.replace(/\\X\\([0-9A-F]{2})/gi, (match, hex) => String.fromCharCode(parseInt(hex, 16)));
-        value = value.replace(/\\X2\\([0-9A-F]+)\\X0\\/gi, (match, hex) => {
-            let result = '';
-            for (let index = 0; index < hex.length; index += 4) result += String.fromCharCode(parseInt(hex.slice(index, index + 4), 16));
-            return result;
-        });
-        value = value.replace(/\\X4\\([0-9A-F]+)\\X0\\/gi, (match, hex) => {
-            let result = '';
-            for (let index = 0; index < hex.length; index += 8) result += String.fromCodePoint(parseInt(hex.slice(index, index + 8), 16));
-            return result;
-        });
-        return value;
+        if (!value || !value.includes('\\')) return value;
+        const units = (hex, size, toText) => {
+            let out = '';
+            for (let i = 0; i < hex.length; i += size) out += toText(parseInt(hex.slice(i, i + size), 16));
+            return out;
+        };
+        // Single pass: `\\` is one backslash, so what follows it must not be read as a directive.
+        return value.replace(/\\\\|\\S\\([\s\S])|\\[Xx]\\([0-9A-Fa-f]{2})|\\[Xx]2\\([0-9A-Fa-f]+)\\[Xx]0\\|\\[Xx]4\\([0-9A-Fa-f]+)\\[Xx]0\\/g,
+            (match, shifted, byte, utf16, utf32) => {
+                if (shifted !== undefined) return String.fromCharCode(shifted.charCodeAt(0) + 128);
+                if (byte !== undefined) return String.fromCharCode(parseInt(byte, 16));
+                if (utf16 !== undefined) return units(utf16, 4, code => String.fromCharCode(code));
+                if (utf32 !== undefined) return units(utf32, 8, code => code <= 0x10ffff ? String.fromCodePoint(code) : '\uFFFD');
+                return '\\';
+            });
     }
 
     return { splitIfcParams, unwrapEnumValue, unwrapString, decodeIFCString };

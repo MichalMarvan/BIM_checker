@@ -501,4 +501,12 @@ Cíl: viewer a parser správně podle buildingSMART; postup = validace → viewe
 - [ ] Geometrie ve více workerech (návrh: Fable analýza SharedArrayBuffer vs kopie bajtů)
 - [ ] Zbývá: IfcPolygonalBoundedHalfSpace nekonvexní, booleany jiné než extruze, ADD2 EXPRESS pro IFC4X3, validátor/IDS stránky s vlastními parsery mají strop 512 MiB
 
+## Soulad s buildingSMART: oprava nálezů z auditu ✅ (2026-12-26)
+- [x] IFC export přepsán (`ifc-export.js`); 42 souborů (3 certifikační modely × 14 scénářů) ověřeno v IfcOpenShell bez nových chyb
+- [x] IDS validace podle aktuálního korpusu buildingSMART (334/334), rozsahy bez tolerance, korpus v CI připnut na `development`
+- [x] IDS editor: 887 facetů z 346 oficiálních souborů otevřeno a uloženo beze změny; bSDD vyplňuje kódy z IFC
+- [x] BCF 2.1: export ze skutečného vieweru validní proti XSD, kamera a výběr se vrátí při importu
+- [x] bSDD proxy, nestabilní testy přístupnosti a e2e
+- [ ] Přenést opravu exportu do `master` (web má tytéž chyby)
+
 Branch: 3d-viewer-integration

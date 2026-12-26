@@ -1,5 +1,7 @@
 // Issues tracker — CDE-grade markup with comments thread + BCF export.
 
+import { VERSION_FILE, VIEWPOINT_FILE, cameraToIfc, cameraToScene, readTopic, writeTopic } from '../bcf.js';
+
 const STORE = 'bim_checker_issues_v1';
 const load = () => {
     try {
@@ -93,7 +95,7 @@ export default class IssuesPanel {
 
     _edit(i) {
         const list = load();
-        const it = i >= 0 ? list[i] : { title: '', description: '', priority: 'Normal', status: 'Open', assignee: '', created: new Date().toISOString(), comments: [] };
+        const it = i >= 0 ? list[i] : { guid: crypto.randomUUID(), title: '', description: '', priority: 'Normal', status: 'Open', assignee: '', created: new Date().toISOString(), comments: [] };
         const editor = this.host.querySelector('[data-role="editor"]');
         editor.innerHTML = `
             <hr class="v3d-panel__divider">
@@ -132,6 +134,8 @@ export default class IssuesPanel {
                 try {
                     updated.viewpoint = this.engine.getCameraState?.();
                     updated.highlights = this.engine.getHighlightedIds?.() || [];
+                    updated.camera = cameraToIfc(this.engine, updated.viewpoint);
+                    updated.components = this._guidsOf([...updated.highlights, ...(this.engine.getSelectedEntities?.() || [])]);
                 } catch {
                     // viewpoint capture is best-effort
                 }
@@ -151,17 +155,19 @@ export default class IssuesPanel {
         if (!it) {
             return;
         }
-        if (it.viewpoint) {
+        const camera = cameraToScene(this.engine, it.camera) || it.viewpoint;
+        if (camera) {
             try {
-                this.engine.setCameraState?.(it.viewpoint);
+                this.engine.setCameraState?.(camera);
             } catch {
                 // ignore
             }
         }
-        if (it.highlights?.length) {
+        const highlights = this._itemsOf(it.components) || it.highlights;
+        if (highlights?.length) {
             try {
                 this.engine.clearHighlights?.();
-                this.engine.highlight?.(it.highlights);
+                this.engine.highlight?.(highlights);
             } catch {
                 // ignore
             }
@@ -169,8 +175,22 @@ export default class IssuesPanel {
         this._edit(i);
     }
 
+    /** IFC GUIDs of engine items, without duplicates. */
+    _guidsOf(items) {
+        return [...new Set(items.map((item) => this.engine.getEntityMeta?.(item.modelId, item.expressId)?.guid).filter(Boolean))];
+    }
+
+    /** Engine items of IFC GUIDs in the loaded models, null when none is there. */
+    _itemsOf(guids) {
+        if (!guids?.length || !this.engine.resolveGuids) {
+            return null;
+        }
+        const items = this.engine.getModels().flatMap(({ modelId }) =>
+            [...this.engine.resolveGuids(modelId, guids).values()].map((expressId) => ({ modelId, expressId })));
+        return items.length ? items : null;
+    }
+
     async _exportBcf() {
-        // Minimal BCF 2.1: zip with bcf.version, markup per issue
         try {
             const list = load();
             if (!list.length) {
@@ -179,12 +199,21 @@ export default class IssuesPanel {
             }
             const JSZip = await import('../../vendor/optional/jszip.js').then((m) => m.default);
             const zip = new JSZip();
-            zip.file('bcf.version', '<Version VersionId="2.1"><DetailedVersion>2.1</DetailedVersion></Version>');
+            zip.file('bcf.version', VERSION_FILE);
             list.forEach((it) => {
-                const guid = it.guid || crypto.randomUUID();
-                zip.folder(guid).file('markup.bcf',
-                    `<?xml version="1.0"?><Markup><Topic Guid="${guid}" TopicType="Issue" TopicStatus="${escAttr(it.status)}"><Title>${escapeHtml(it.title)}</Title><Priority>${escapeHtml(it.priority)}</Priority><Description>${escapeHtml(it.description || '')}</Description><AssignedTo>${escapeHtml(it.assignee || '')}</AssignedTo></Topic></Markup>`);
+                it.guid = it.guid || crypto.randomUUID();
+                const { markup, viewpoint } = writeTopic({
+                    ...it,
+                    camera: it.camera || cameraToIfc(this.engine, it.viewpoint),
+                    components: it.components || this._guidsOf(it.highlights || []),
+                });
+                const folder = zip.folder(it.guid);
+                folder.file('markup.bcf', markup);
+                if (viewpoint) {
+                    folder.file(VIEWPOINT_FILE, viewpoint);
+                }
             });
+            this._save(list);
             const blob = await zip.generateAsync({ type: 'blob' });
             download(blob, `issues-${Date.now()}.bcf`);
             this._msg(`Exportováno ${list.length} issues do BCF.`, 'ok');
@@ -206,22 +235,23 @@ export default class IssuesPanel {
                 if (!name.endsWith('markup.bcf')) {
                     continue;
                 }
-                const xml = await zip.files[name].async('string');
-                const doc = new DOMParser().parseFromString(xml, 'text/xml');
-                const topic = doc.querySelector('Topic');
-                if (!topic) {
+                const folder = name.slice(0, -'markup.bcf'.length);
+                const files = {};
+                for (const path of Object.keys(zip.files)) {
+                    if (path.startsWith(folder) && path.endsWith('.bcfv')) {
+                        files[path.slice(folder.length)] = await zip.files[path].async('string');
+                    }
+                }
+                const issue = readTopic(await zip.files[name].async('string'), (file) => files[file] || null);
+                if (!issue) {
                     continue;
                 }
-                list.push({
-                    title: doc.querySelector('Title')?.textContent || 'BCF',
-                    description: doc.querySelector('Description')?.textContent || '',
-                    priority: doc.querySelector('Priority')?.textContent || 'Normal',
-                    status: topic.getAttribute('TopicStatus') || 'Open',
-                    assignee: doc.querySelector('AssignedTo')?.textContent || '',
-                    guid: topic.getAttribute('Guid'),
-                    comments: [],
-                    created: new Date().toISOString(),
-                });
+                const known = list.findIndex((it) => it.guid === issue.guid);
+                if (known >= 0) {
+                    list[known] = issue;
+                } else {
+                    list.push(issue);
+                }
                 added++;
             }
             if (this._save(list)) {
@@ -240,7 +270,7 @@ function escapeHtml(s) {
     return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 function escAttr(s) {
-    return String(s ?? '').replace(/"/g, '&quot;');
+    return escapeHtml(s);
 }
 function download(blob, name) {
     const a = document.createElement('a');

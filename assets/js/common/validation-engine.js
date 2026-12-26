@@ -70,14 +70,9 @@ const ValidationEngine = (function() {
         IFCVIBRATIONISOLATOR: ['IFCELEMENTCOMPONENT', 'IFCVIBRATIONISOLATORTYPE']
     };
 
+    /** Compiled XSD pattern, or null when it is not a valid regular expression. */
     function getRegex(pattern) {
-        try {
-            const anchored = `^(?:${pattern})$`;
-            if (typeof RegexCache !== 'undefined') return RegexCache.get(anchored);
-            return new RegExp(anchored);
-        } catch {
-            return null;
-        }
+        return RegexCache.fromXsd(pattern);
     }
 
     function splitParams(value) {
@@ -111,19 +106,15 @@ const ValidationEngine = (function() {
     }
 
     function numericTolerance(value) {
-        // Official IDS 1.0 tolerance (testcases/tolerance): exactly 1e-6*(1+|value|).
+        // Official IDS tolerance for single values (Tests/tolerance): exactly 1e-6*(1+|value|).
         const numeric = Math.abs(Number(value) || 0);
         return FLOAT_TOLERANCE * (1 + numeric);
     }
 
-    // Absorbs sub-ULP IEEE754 error when a value sits exactly on the tolerance
-    // boundary (official "pass" cases are authored at diff == tolerance). Scaled to
-    // operand magnitude and kept far below the smallest real testcase gap (1e-7), so
-    // it never lets a genuinely out-of-tolerance value through. Note: the pair
-    // tolerance/*_negative_high_number_lower_bound is unresolvable here because its
-    // pass and fail IFCREAL literals round to the identical float64.
+    // Sub-ULP IEEE754 noise: official "pass" cases are authored at diff == tolerance and a unit
+    // conversion (2300 mm * 0.001) may land one ULP away. Far below the smallest real difference.
     function roundingSlack(a, b) {
-        return Math.max(1, Math.abs(a), Math.abs(b)) * 8 * Number.EPSILON;
+        return Math.max(Math.abs(a), Math.abs(b)) * 8 * Number.EPSILON;
     }
 
     function isIntegerType(dataType, base) {
@@ -141,8 +132,8 @@ const ValidationEngine = (function() {
     function coerceExpected(raw, actual, dataType, base) {
         const text = String(raw ?? '');
         if (typeof actual === 'boolean' || String(dataType || '').toUpperCase() === 'IFCBOOLEAN') {
-            if (text === 'true') return { valid: true, value: true };
-            if (text === 'false') return { valid: true, value: false };
+            if (text === 'true' || text === '1') return { valid: true, value: true };
+            if (text === 'false' || text === '0') return { valid: true, value: false };
             return { valid: false, value: null };
         }
         if (isNumericType(dataType, base, actual)) {
@@ -217,16 +208,12 @@ const ValidationEngine = (function() {
                 if (typeof actual !== 'number') return false;
                 const expected = coerceExpected(facet.value, actual, dataType, base);
                 if (!expected.valid || typeof expected.value !== 'number') return false;
-                // IDS 1.0 (testcases/tolerance): real bounds widen inclusive limits by
-                // numericTolerance and narrow exclusive limits by it; integers stay exact.
-                // roundingSlack keeps values sitting exactly on the bound from being
-                // rejected by sub-ULP float error (always applied in the accepting direction).
-                const tolerance = isIntegerType(dataType, base) ? 0 : numericTolerance(expected.value);
-                const slack = isIntegerType(dataType, base) ? 0 : roundingSlack(actual, expected.value);
-                if (facet.type === 'minInclusive' && actual < expected.value - tolerance - slack) return false;
-                if (facet.type === 'maxInclusive' && actual > expected.value + tolerance + slack) return false;
-                if (facet.type === 'minExclusive' && !(tolerance ? actual >= expected.value + tolerance - slack : actual > expected.value)) return false;
-                if (facet.type === 'maxExclusive' && !(tolerance ? actual <= expected.value - tolerance + slack : actual < expected.value)) return false;
+                // Tolerance does not apply to ranges; values that differ only by float noise are equal.
+                const difference = actual - expected.value;
+                const equal = isIntegerType(dataType, base)
+                    ? difference === 0
+                    : Math.abs(difference) <= roundingSlack(actual, expected.value);
+                if (equal ? facet.type.endsWith('Exclusive') : (difference < 0) === facet.type.startsWith('min')) return false;
             }
         }
         return true;
@@ -293,15 +280,17 @@ const ValidationEngine = (function() {
     function actualPredefinedTypes(entity, ctx) {
         if (!entity) return [];
         if (entity.attributes?.PredefinedType) return [entity.attributes.PredefinedType];
+        // The type object decides; the occurrence is used only when the type leaves it open.
+        const fromType = actualPredefinedTypes(entity.typeEntity, ctx);
+        if (fromType.length && fromType[0] !== 'NOTDEFINED') return fromType;
         const index = ctx?.getPredefinedTypeIndex ? ctx.getPredefinedTypeIndex(entity.entity) : null;
-        if (index === null || index === undefined || !entity.params) return [];
+        if (index === null || index === undefined || !entity.params) return fromType;
         const params = ctx?.splitParams ? ctx.splitParams(entity.params) : splitParams(entity.params);
         const value = ctx?.unwrapEnumValue ? ctx.unwrapEnumValue(params[index]) : unwrapEnum(params[index]);
-        if ((!value || value === 'NOTDEFINED') && entity.typeEntity) return actualPredefinedTypes(entity.typeEntity, ctx);
         if (value === 'USERDEFINED') {
             return Array.from(new Set(['USERDEFINED', customPredefinedType(entity, ctx, params)].filter(Boolean)));
         }
-        return value ? [value] : [];
+        return value ? [value] : fromType;
     }
 
     function checkPredefinedType(entity, facetPredefinedType, ctx) {
@@ -338,6 +327,15 @@ const ValidationEngine = (function() {
         return { value: text, dataType, kind: 'object' };
     }
 
+    /** Raw attribute value converted to the IDS default unit with the units of its project. */
+    function attributeValue(entity, raw, dataType) {
+        const typed = rawTypedValue(raw, dataType);
+        if (typed.kind === 'number' && entity.unitFactors && typeof IFCParserCore !== 'undefined') {
+            typed.value = IFCParserCore._toDefaultUnit(typed.value, entity.unitFactors[IFCParserCore._unitTypeForDataType(typed.dataType)]);
+        }
+        return typed;
+    }
+
     function expandedProperties(entity, ctx) {
         const properties = Array.isArray(entity.properties) ? entity.properties.slice() : [];
         if (!properties.length && entity.propertySets) {
@@ -353,7 +351,7 @@ const ValidationEngine = (function() {
             const params = ctx?.splitParams ? ctx.splitParams(definition.params) : splitParams(definition.params);
             for (let index = 4; index < Math.min(attributes.length, params.length); index++) {
                 const dataType = ctx?.getAttributeType ? ctx.getAttributeType(definition.type, attributes[index]) : null;
-                const value = rawTypedValue(params[index], dataType);
+                const value = attributeValue(entity, params[index], dataType);
                 if (value.kind === 'null' || value.kind === 'derived') continue;
                 properties.push({
                     setName: definition.name,
@@ -366,6 +364,47 @@ const ValidationEngine = (function() {
             }
         }
         return properties;
+    }
+
+    const RANGE_FACETS = ['minInclusive', 'maxInclusive', 'minExclusive', 'maxExclusive'];
+
+    function rangeFacets(constraint) {
+        return constraint?.type === 'restriction'
+            ? restrictionFacets(constraint).map(facet => facet.type).filter(type => RANGE_FACETS.includes(type))
+            : [];
+    }
+
+    /** Property-facet.md, table of bounded values: the whole interval has to respect a range. */
+    function boundedMatches({ upper, lower, setPoint }, constraint, dataType) {
+        const [min, max, point] = [lower, upper, setPoint].map(item => typeof item.value === 'number' ? item.value : null);
+        if (min === null && max === null) return false;
+        const ranges = rangeFacets(constraint);
+        if (ranges.length) {
+            if (min === null && ranges.some(type => type.startsWith('min'))) return false;
+            if (max === null && ranges.some(type => type.startsWith('max'))) return false;
+            return [min, max, point].every(value => value === null || matchRestriction(value, constraint, dataType));
+        }
+        const expected = constraint.type === 'simple' || constraint.type === 'simpleValue'
+            ? [constraint.value]
+            : restrictionFacets(constraint).filter(facet => facet.type === 'enumeration').map(facet => facet.value);
+        // With a set point the property states its actual value, so one of the values has to match.
+        if (point !== null) {
+            return expected.some(raw => [min, max, point].some(value => value !== null && equalValues(value, raw, dataType, constraint.base)));
+        }
+        return expected.some(raw => {
+            const { valid, value } = coerceExpected(raw, min ?? max, dataType, constraint.base);
+            return valid
+                && (min === null || value >= min || equalValues(min, raw, dataType, constraint.base))
+                && (max === null || value <= max || equalValues(max, raw, dataType, constraint.base));
+        });
+    }
+
+    /** One matching value satisfies a single value or a list; a range must hold for all of them. */
+    function propertyValuesMatch(property, values, facet) {
+        const dataTypeOf = value => facet.dataType || value.dataType;
+        if (property.bounds) return boundedMatches(property.bounds, facet.value, dataTypeOf(values[0]));
+        const matches = value => matchValue(value, facet.value, dataTypeOf(value));
+        return rangeFacets(facet.value).length ? values.every(matches) : values.some(matches);
     }
 
     function propertyRequiredPass(entity, facet, ctx) {
@@ -394,7 +433,7 @@ const ValidationEngine = (function() {
                     if (!values.length) return false;
                 }
                 if (!facet.value) return true;
-                return values.some(value => matchValue(value, facet.value, facet.dataType || value.dataType));
+                return propertyValuesMatch(property, values, facet);
             })
         ));
         return { pass, present, matching };
@@ -424,7 +463,7 @@ const ValidationEngine = (function() {
             const params = ctx?.splitParams ? ctx.splitParams(entity.params) : splitParams(entity.params);
             for (let index = 0; index < Math.min(names.length, params.length); index++) {
                 const type = ctx?.getAttributeType ? ctx.getAttributeType(entity.entity, names[index]) : null;
-                result.push({ name: names[index], typed: rawTypedValue(params[index], type) });
+                result.push({ name: names[index], typed: attributeValue(entity, params[index], type) });
             }
             return result;
         }
@@ -581,6 +620,20 @@ const ValidationEngine = (function() {
         };
     }
 
+    /** Patterns a user probably meant to anchor: IDS (XSD) matches ^ and $ literally. */
+    function anchoredPatterns(spec) {
+        const found = new Set();
+        const visit = node => {
+            if (Array.isArray(node)) node.forEach(visit);
+            else if (node && typeof node === 'object') {
+                if (node.type === 'pattern' && /^\^|(?:^|[^\\])\$$/.test(String(node.value))) found.add(node.value);
+                Object.values(node).forEach(visit);
+            }
+        };
+        visit([spec.applicability, spec.requirements]);
+        return [...found];
+    }
+
     async function validateBatch(entities, spec, options) {
         options = options || {};
         const ifcSchema = options.ifcSchema || 'UNKNOWN';
@@ -615,7 +668,10 @@ const ValidationEngine = (function() {
                 actual: applicableEntities.length,
                 status: occurrencePass ? 'pass' : 'fail'
             },
-            warnings: unsupported.length ? [`Unsupported ifcVersion entries ignored: ${unsupported.join(', ')}`] : []
+            warnings: [
+                ...(unsupported.length ? [`Unsupported ifcVersion entries ignored: ${unsupported.join(', ')}`] : []),
+                ...anchoredPatterns(spec).map(pattern => `Pattern "${pattern}": ^ and $ are ordinary characters in IDS, a pattern always matches the whole value`)
+            ]
         };
 
         if (prohibited) return result;

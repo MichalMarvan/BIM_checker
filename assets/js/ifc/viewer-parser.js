@@ -418,43 +418,21 @@ function validateIFCContent(content) {
 // =======================
 
 function decodeIFCString(str) {
-    if (!str) {
-        return str;
-    }
-
-    // Decode \S\X format (ISO 8859-1 supplement)
-    str = str.replace(/\\S\\(.)/g, (m, char) => String.fromCharCode(char.charCodeAt(0) + 128));
-
-    // Decode \X\XX format (ISO 8859-1 single byte)
-    str = str.replace(/\\X\\([0-9A-F]{2})/gi, (m, hex) => String.fromCharCode(parseInt(hex, 16)));
-
-    // Decode \X2\XXXX...XXXX\X0\ format (UTF-16)
-    str = str.replace(/\\X2\\([0-9A-F]+)\\X0\\/gi, (m, hex) => {
-        let result = '';
-        for (let i = 0; i < hex.length; i += 4) {
-            const codePoint = parseInt(hex.substr(i, 4), 16);
-            result += String.fromCharCode(codePoint);
-        }
-        return result;
-    });
-
-    // Decode \X4\XXXXXXXX\X0\ format (UTF-32)
-    str = str.replace(/\\X4\\([0-9A-F]+)\\X0\\/gi, (m, hex) => {
-        let result = '';
-        for (let i = 0; i < hex.length; i += 8) {
-            const codePoint = parseInt(hex.substr(i, 8), 16);
-            result += String.fromCodePoint(codePoint);
-        }
-        return result;
-    });
-
-    return str;
-}
-
-function encodeIFCString(str) {
-    // For simplicity, just return the string - IFC encoding is complex
-    // In production, this should properly encode non-ASCII characters
-    return str;
+    if (!str || !str.includes('\\')) return str;
+    const units = (hex, size, toText) => {
+        let out = '';
+        for (let i = 0; i < hex.length; i += size) out += toText(parseInt(hex.slice(i, i + size), 16));
+        return out;
+    };
+    // Single pass: `\\` is one backslash, so what follows it must not be read as a directive.
+    return str.replace(/\\\\|\\S\\([\s\S])|\\[Xx]\\([0-9A-Fa-f]{2})|\\[Xx]2\\([0-9A-Fa-f]+)\\[Xx]0\\|\\[Xx]4\\([0-9A-Fa-f]+)\\[Xx]0\\/g,
+        (match, shifted, byte, utf16, utf32) => {
+            if (shifted !== undefined) return String.fromCharCode(shifted.charCodeAt(0) + 128);
+            if (byte !== undefined) return String.fromCharCode(parseInt(byte, 16));
+            if (utf16 !== undefined) return units(utf16, 4, code => String.fromCharCode(code));
+            if (utf32 !== undefined) return units(utf32, 8, code => code <= 0x10ffff ? String.fromCodePoint(code) : '\uFFFD');
+            return '\\';
+        });
 }
 
 // =======================
@@ -561,8 +539,7 @@ function formatReferenceValue(entityMap, raw) {
 
 function parsePropertySet(params, entityMap) {
     const parts = splitParams(params);
-    const rawName = parts[2] ? parts[2].replace(/'/g, '') : 'Unknown';
-    const name = decodeIFCString(rawName);
+    const name = unquoteParam(parts[2]) ?? 'Unknown';
     const properties = {};
 
     if (parts.length > 4) {
@@ -646,8 +623,7 @@ function parseRelDefines(params) {
 
 function parseLayerAssignment(params, entityMap) {
     const parts = splitParams(params);
-    const rawName = parts[0] ? parts[0].replace(/'/g, '') : 'Unknown';
-    const name = decodeIFCString(rawName);
+    const name = unquoteParam(parts[0]) ?? 'Unknown';
     const assignedItems = parts[2] ? parts[2].match(/#\d+/g)?.map(r => r.substring(1)) : [];
 
     return { name, assignedItems };
@@ -1043,7 +1019,6 @@ async function parseIFC(content, fileName) {
 
 // Export to window
 window.decodeIFCString = decodeIFCString;
-window.encodeIFCString = encodeIFCString;
 window.splitParams = splitParams;
 window.extractGUID = extractGUID;
 window.extractName = extractName;
@@ -1060,7 +1035,7 @@ window.IfcRecordScanner = IfcRecordScanner;
 window.collectIfcEntities = collectIfcEntities;
 // Namespace export: window.splitParams přepisují klasické skripty se stejnojmennou
 // funkcí (např. testy); parita a nástroje berou funkce odsud.
-window.ViewerParser = Object.freeze({ splitParams, parseEntityFast, collectIfcEntities, IfcRecordScanner });
+window.ViewerParser = Object.freeze({ splitParams, unquoteParam, parseProperty, parseEntityFast, collectIfcEntities, IfcRecordScanner });
 window.validateIFCContent = validateIFCContent;
 window.SKIP_ENTITY_TYPES = SKIP_ENTITY_TYPES;
 window.REQUIRED_ENTITY_TYPES = REQUIRED_ENTITY_TYPES;

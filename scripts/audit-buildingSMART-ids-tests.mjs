@@ -6,7 +6,7 @@
  * IDS 1.0 implementer test cases.
  *
  * Usage:
- *   node scripts/audit-buildingSMART-ids-tests.mjs /path/to/IDS/Documentation/testcases
+ *   node scripts/audit-buildingSMART-ids-tests.mjs /path/to/IDS/Tests
  */
 import puppeteer from 'puppeteer';
 import { createServer } from 'http';
@@ -14,12 +14,6 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSy
 import { dirname, extname, join, relative, resolve, sep } from 'path';
 import { fileURLToPath } from 'url';
 
-// Neshody, které nelze v IEEE-754 float64 odstranit. Jakákoli jiná neshoda shodí běh.
-const KNOWN_MISMATCHES = new Map([
-    ['tolerance/fail_comparison_tolerance_for_floating_point_negative_high_number_lower_bound.ids',
-        'the pass and fail literals (-1000001.0000010000 vs -1000001.00000100001) differ by 1e-11, '
-        + 'below the float64 ULP (~2.3e-10) at 1e6, so both parse to the same double'],
-]);
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const projectRoot = resolve(scriptDir, '..');
@@ -37,7 +31,7 @@ for (let index = 2; index < process.argv.length; index++) {
 const referenceRoot = resolve(cli.positional[0] || '');
 
 if (!cli.positional[0] || !existsSync(referenceRoot)) {
-    console.error('Provide the buildingSMART IDS 1.0 TestCases directory.');
+    console.error('Provide the buildingSMART IDS Tests directory.');
     console.error('Optional: --json <path> --markdown <path> --source-ref <ref> --source-commit <sha>');
     process.exit(2);
 }
@@ -58,7 +52,7 @@ function collectPairs(directory, pairs = []) {
             continue;
         }
         const name = entry.toLowerCase();
-        // Upstream mixes pass-/fail- and pass_/fail_ naming (e.g. testcases/tolerance).
+        // Upstream mixes pass-/fail- and pass_/fail_ naming (e.g. Tests/tolerance).
         const expected = /^pass[-_]/.test(name) ? 'pass'
             : (/^fail[-_]/.test(name) ? 'fail' : (/^invalid[-_]/.test(name) ? 'invalid' : null));
         if (expected) {
@@ -207,7 +201,6 @@ try {
         };
     });
     const mismatches = annotatedResults.filter(result => !result.matched);
-    const unexpectedMismatches = mismatches.filter(result => !KNOWN_MISMATCHES.has(result.relativeIds));
     const counts = results.reduce((summary, result) => {
         summary[result.expected] = (summary[result.expected] || 0) + 1;
         return summary;
@@ -216,9 +209,7 @@ try {
     console.log(`Expected: ${JSON.stringify(counts)}`);
     for (const mismatch of mismatches) {
         const expectedOutcome = mismatch.expected === 'invalid' ? 'fail (audit-invalid)' : mismatch.expected;
-        const known = KNOWN_MISMATCHES.get(mismatch.relativeIds);
-        console.log(`${known ? 'KNOWN MISMATCH' : 'MISMATCH'} ${expectedOutcome} -> ${mismatch.actual}: ${mismatch.relativeIds}`);
-        if (known) console.log(`  Accepted: ${known}`);
+        console.log(`MISMATCH ${expectedOutcome} -> ${mismatch.actual}: ${mismatch.relativeIds}`);
         if (mismatch.details) console.log(`  ${mismatch.details}`);
     }
     const categories = {};
@@ -282,7 +273,7 @@ try {
         ];
         writeReport(cli.markdown, lines.join('\n') + '\n');
     }
-    process.exitCode = unexpectedMismatches.length ? 1 : 0;
+    process.exitCode = mismatches.length ? 1 : 0;
 } finally {
     if (browser) await browser.close();
     await new Promise(resolveServer => server.close(resolveServer));

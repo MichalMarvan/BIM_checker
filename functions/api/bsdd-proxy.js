@@ -41,8 +41,8 @@ export async function onRequest(context) {
         });
     }
 
-    // Security: only proxy to bSDD production API
-    if (!targetUrl.startsWith(ALLOWED_ORIGIN)) {
+    // Security: only proxy to bSDD production API. The origin has to be parsed, a prefix also fits other hosts.
+    if (!URL.canParse(targetUrl) || new URL(targetUrl).origin !== ALLOWED_ORIGIN) {
         return new Response(JSON.stringify({ error: 'Only bSDD API requests are allowed' }), {
             status: 403,
             headers: { 'Content-Type': 'application/json', ...CORS_HEADERS },
@@ -53,7 +53,7 @@ export async function onRequest(context) {
         const apiResponse = await fetch(targetUrl, {
             headers: {
                 'Accept': 'application/json',
-                'X-User-Agent': 'BIMChecker/1.0',
+                'User-Agent': 'BIMChecker/1.0',
             },
         });
 

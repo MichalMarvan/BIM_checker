@@ -41,7 +41,7 @@ describe('Validation: exact IDS entity matching', () => {
     });
 
     it('should match regex pattern without inheritance', () => {
-        const facet = { type: 'entity', name: { type: 'restriction', isRegex: true, pattern: '^IFCWALL.*' } };
+        const facet = { type: 'entity', name: { type: 'restriction', isRegex: true, pattern: 'IFCWALL.*' } };
         expect(ValidationEngine.checkEntityFacet({ entity: 'IFCWALLSTANDARDCASE' }, facet, ctx())).toBe(true);
         expect(ValidationEngine.checkEntityFacet({ entity: 'IFCDOOR' }, facet, ctx())).toBe(false);
     });

@@ -207,7 +207,7 @@ IDS File → XML Parser → Specifications Array
 
 Sample IFC and IDS files for testing:
 - buildingSMART sample models: https://github.com/buildingSMART/Sample-Test-Files
-- IDS examples: https://github.com/buildingSMART/IDS/tree/master/Documentation/testcases
+- IDS examples: https://github.com/buildingSMART/IDS/tree/development/Tests
 
 ## 📚 Resources
 

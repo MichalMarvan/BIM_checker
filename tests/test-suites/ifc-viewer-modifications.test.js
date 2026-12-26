@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* Copyright (C) 2025 Michal Marvan */
-// Tests classifyModification + applyModificationsToIFC behavior using synthetic IFC strings.
-// classifyModification is exposed on window for testing.
+// Tests applyModificationsToIFC behavior using synthetic IFC strings.
 
 const SYNTHETIC_IFC_BASE = `ISO-10303-21;
 HEADER;
@@ -24,42 +23,6 @@ const SYNTHETIC_IFC_WITH_PSET = SYNTHETIC_IFC_BASE + `
 #300=IFCRELDEFINESBYPROPERTIES('rel-guid',$,$,$,(#10),#100);
 ENDSEC;
 END-ISO-10303-21;`;
-
-// =============================================================================
-// CLASSIFICATION TESTS (Task 7)
-// =============================================================================
-describe('classifyModification', () => {
-    function parseHelper(ifc) {
-        return window.parseIFCStructure(ifc);
-    }
-
-    it('should return case "edit" when element has pset and property', () => {
-        const parsed = parseHelper(SYNTHETIC_IFC_WITH_PSET);
-        const result = window.classifyModification('guid-A', 'Pset_WallCommon', 'FireRating', parsed);
-        expect(result.case).toBe('edit');
-        expect(result.propEntity).toBeDefined();
-    });
-
-    it('should return case "add-prop" when element has pset but missing property', () => {
-        const parsed = parseHelper(SYNTHETIC_IFC_WITH_PSET);
-        const result = window.classifyModification('guid-A', 'Pset_WallCommon', 'IsExternal', parsed);
-        expect(result.case).toBe('add-prop');
-        expect(result.psetEntity).toBeDefined();
-        expect(result.entityType).toBe('IFCPROPERTYSET');
-    });
-
-    it('should return case "create-pset" when element has no pset by that name', () => {
-        const parsed = parseHelper(SYNTHETIC_IFC_WITH_PSET);
-        const result = window.classifyModification('guid-B', 'Pset_WallCommon', 'FireRating', parsed);
-        expect(result.case).toBe('create-pset');
-    });
-
-    it('should return case "create-pset" when element does not exist', () => {
-        const parsed = parseHelper(SYNTHETIC_IFC_WITH_PSET);
-        const result = window.classifyModification('guid-NONEXISTENT', 'Pset_X', 'PropX', parsed);
-        expect(result.case).toBe('create-pset');
-    });
-});
 
 // =============================================================================
 // CASE B: add-prop handler (Task 8)
@@ -171,39 +134,6 @@ describe('applyModificationsToIFC case C (create-pset)', () => {
         expect(psetCount).toBe(2);
         // New rel references #11 (guid-B's entity ID)
         expect(/IFCRELDEFINESBYPROPERTIES\([^)]+,\(#11\)/.test(result)).toBe(true);
-    });
-});
-
-// =============================================================================
-// ROUNDTRIP (Task 10)
-// =============================================================================
-describe('applyModificationsToIFC roundtrip', () => {
-    it('case B export → re-parse: new property visible inside existing pset', () => {
-        window.ViewerState = {
-            allData: [
-                { guid: 'guid-A', fileName: 'test.ifc', propertySets: { 'Pset_WallCommon': { FireRating: 'EI60', LoadBearing: 'TRUE' } } }
-            ]
-        };
-        const modifications = {
-            'guid-A': {
-                'Pset_WallCommon': {
-                    'IsExternal': 'TRUE'
-                }
-            }
-        };
-        const exported = window.applyModificationsToIFC(SYNTHETIC_IFC_WITH_PSET, modifications, 'test.ifc');
-        const reparsed = window.parseIFCStructure(exported);
-        // Original pset #100 should now have 3 HasProperties IDs
-        const pset100 = reparsed.propertySetMap.get('100');
-        expect(pset100).toBeDefined();
-        const propIds = IfcPsetUtils.parsePsetHasProperties(pset100.params);
-        expect(propIds.length).toBe(3);
-        // One of the new prop IDs resolves to a property named 'IsExternal'
-        const newPropIds = propIds.filter(id => !['#200', '#201'].includes(id));
-        expect(newPropIds.length).toBe(1);
-        const newProp = reparsed.propertySingleValueMap.get(newPropIds[0].replace('#', ''));
-        expect(newProp).toBeDefined();
-        expect(IfcPsetUtils.parsePropertyName(newProp.line)).toBe('IsExternal');
     });
 });
 

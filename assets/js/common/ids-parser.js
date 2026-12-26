@@ -51,7 +51,7 @@ window.IDSParser = (function() {
         const fields = ['title', 'copyright', 'version', 'description', 'author', 'date', 'purpose', 'milestone'];
         for (const field of fields) {
             const el = infoEl.querySelector(field);
-            info[field] = el ? el.textContent.trim() : '';
+            info[field] = el ? el.textContent : '';
         }
         return info;
     }
@@ -139,7 +139,7 @@ window.IDSParser = (function() {
     }
     function extractValue(element) {
         const simple = Array.from(element.children).find(child => child.localName === 'simpleValue');
-        if (simple) return { type: 'simple', value: simple.textContent.trim() };
+        if (simple) return { type: 'simple', value: simple.textContent };
 
         let restriction = Array.from(element.children).find(child => child.localName === 'restriction');
         if (!restriction) {
@@ -148,6 +148,13 @@ window.IDSParser = (function() {
         if (restriction) return extractRestriction(restriction);
 
         return { type: 'simple', value: element.textContent.trim() };
+    }
+
+    /** xs:annotation of a restriction or of one of its facets, kept as XML so that nothing gets lost. */
+    function annotationOf(element) {
+        const annotation = Array.from(element.children)
+            .find(child => child.localName === 'annotation' && child.namespaceURI === XSD_NAMESPACE);
+        return annotation ? new XMLSerializer().serializeToString(annotation) : null;
     }
 
     function extractRestriction(restriction) {
@@ -170,8 +177,15 @@ window.IDSParser = (function() {
 
         for (const child of Array.from(restriction.children)) {
             if (child.namespaceURI && child.namespaceURI !== XSD_NAMESPACE) continue;
+            if (child.localName === 'annotation') {
+                result.annotation = annotationOf(restriction);
+                continue;
+            }
             const value = child.getAttribute('value') ?? child.textContent.trim();
-            result.facets.push({ type: child.localName, value });
+            const facet = { type: child.localName, value };
+            const annotation = annotationOf(child);
+            if (annotation) facet.annotation = annotation;
+            result.facets.push(facet);
         }
 
         const patterns = findChildren('pattern');

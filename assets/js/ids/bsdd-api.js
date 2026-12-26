@@ -103,7 +103,7 @@ const BsddApi = {
      * Debounced search — returns a Promise that resolves after debounce.
      * Earlier calls are rejected when superseded by a newer call.
      */
-    debouncedSearch(query, dictionaryUri) {
+    debouncedSearch(query, dictionaryUri, search = this.searchClasses) {
         return new Promise((resolve, reject) => {
             clearTimeout(this._debounceTimer);
             if (this._pendingReject) {
@@ -115,7 +115,7 @@ const BsddApi = {
             this._debounceTimer = setTimeout(async () => {
                 this._pendingReject = null;
                 try {
-                    const results = await this.searchClasses(query, dictionaryUri);
+                    const results = await search.call(this, query, dictionaryUri);
                     resolve(results);
                 } catch (e) {
                     reject(e);
@@ -133,21 +133,52 @@ const BsddApi = {
      *   SearchInDictionary/v1 -> { dictionary: { uri, classes: [{name, referenceCode, uri, classType}] } }
      */
     async searchClasses(query, dictionaryUri) {
-        if (!query || query.length < 2) return [];
+        if (!query || query.length < 2) {
+            return [];
+        }
         const apiPath = this._buildSearchUrl(query, dictionaryUri);
         const data = await this._fetchCached(apiPath);
         // SearchInDictionary/v1 delivers a proper dictionary name;
         // TextSearch/v2 classes only carry dictionaryUri, so derive a label.
         const dictionary = dictionaryUri ? (data.dictionary || {}) : null;
         const classes = dictionary ? (dictionary.classes || []) : (data.classes || []);
+        const names = this._dictionaryNames(data);
         return classes.map(cls => ({
             name: cls.name,
             code: cls.code || cls.referenceCode || '',
             uri: cls.uri,
-            dictionaryName: (dictionary && dictionary.name)
+            dictionaryName: (dictionary && dictionary.name) || names.get(cls.dictionaryUri)
                 || this._dictionaryLabel(cls.dictionaryUri || dictionaryUri),
             dictionaryUri: cls.dictionaryUri || dictionaryUri || ''
         }));
+    },
+
+    /**
+     * Search properties. `value` is the code, i.e. the name used in IFC files.
+     */
+    async searchProperties(query, dictionaryUri) {
+        if (!query || query.length < 2) {
+            return [];
+        }
+        const params = new URLSearchParams({ SearchText: query, TypeFilter: 'Property' });
+        if (dictionaryUri) {
+            params.set('DictionaryUris', dictionaryUri);
+        }
+        const data = await this._fetchCached(`/api/TextSearch/v2?${params.toString()}`);
+        const names = this._dictionaryNames(data);
+        return (data.properties || []).map(prop => ({
+            name: prop.name,
+            code: prop.code || '',
+            value: prop.code || prop.name,
+            uri: prop.uri,
+            dictionaryName: names.get(prop.dictionaryUri) || this._dictionaryLabel(prop.dictionaryUri),
+            dictionaryUri: prop.dictionaryUri || ''
+        }));
+    },
+
+    /** TextSearch/v2 lists the dictionaries of its hits next to them. */
+    _dictionaryNames(data) {
+        return new Map((data.dictionaries || []).map(dict => [dict.uri, dict.name]));
     },
 
     /**
@@ -155,7 +186,9 @@ const BsddApi = {
      * https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3 -> buildingsmart/ifc/4.3
      */
     _dictionaryLabel(uri) {
-        if (!uri) return '';
+        if (!uri) {
+            return '';
+        }
         try {
             const parsed = new URL(uri);
             return parsed.pathname.replace(/^\/uri\//, '').replace(/^\//, '') || parsed.host;
@@ -174,15 +207,18 @@ const BsddApi = {
 
     /**
      * Get properties of a class
-     * Returns array of {name, propertySet, dataType, uri, description}
+     * Returns array of {name, code, propertySet, dataType, ifcDataType, uri, description};
+     * `code` is the property name used in IFC files, `uri` identifies the property itself.
      */
     async getClassProperties(classUri) {
         const details = await this.getClassDetails(classUri);
         return (details.classProperties || []).map(prop => ({
             name: prop.name,
+            code: prop.propertyCode || prop.name,
             propertySet: prop.propertySet || '',
             dataType: prop.dataType || '',
-            uri: prop.uri || '',
+            ifcDataType: (prop.ifcDataType || '').toUpperCase(),
+            uri: prop.propertyUri || prop.uri || '',
             description: prop.description || ''
         }));
     },

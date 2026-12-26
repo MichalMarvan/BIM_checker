@@ -1,6 +1,6 @@
 {
   "repository": "https://github.com/buildingSMART/IDS",
-  "release": "v1.0.0",
-  "commit": "1effec6f419798ce09617416d258a35bdc58320a",
-  "testCasesPath": "Documentation/testcases"
+  "ref": "development",
+  "commit": "600ff43819c98de7d5e7a541f63eee65929a18c4",
+  "testCasesPath": "Tests"
 }

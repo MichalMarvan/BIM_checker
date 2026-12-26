@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- **IFC export** rewritten (`ifc-export.js`): correct STEP text encoding, typed values, quantities, shared property sets are copied instead of changing other elements, edits that cannot be written are reported
+- **IDS validation** follows the current buildingSMART test corpus (334/334): ranges have no tolerance, units and temperature offsets, bounded/list/enumerated values, predefined types from the type object, XML Schema regular expressions (`^` and `$` are literal characters)
+- **IDS editor** no longer loses data types, patterns, exclusive or zero bounds, several patterns, name restrictions or annotations when a facet is opened and saved
+- **bSDD** fills in the names used in IFC files (property code, property set, data type, classification system) instead of display names
+- Property set lists replaced with the official buildingSMART templates; two entities that do not exist in IFC removed
+- **BCF 2.1 export** is valid against the official schema and carries the camera, selected elements and comments; import reads them back and updates a topic with the same GUID
+- bSDD proxy accepts only the exact bSDD origin
+
+### Changed
+- CI uses the `development` commit of the buildingSMART/IDS corpus with no accepted mismatches
+
 ## [0.12.0] - 2026-05-12
 
 ### Added

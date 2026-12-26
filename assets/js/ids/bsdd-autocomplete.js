@@ -129,12 +129,37 @@ class BsddAutocomplete {
         });
     }
 
-    selectItem(index) {
-        this.selectedItem = this.results[index];
-        this.input.value = this.selectedItem.name;
+    /**
+     * Puts the picked item into the input: `item.value` when the text to store differs from
+     * the shown name. An item with `expand()` is only a step to a more specific list.
+     */
+    async selectItem(index) {
+        const item = this.results[index];
+        if (item.expand) {
+            this.showLoading();
+            try {
+                this.results = await item.expand();
+            } catch (error) {
+                this.showError(error.message);
+                return;
+            }
+            this.highlightIndex = -1;
+            if (this.results.length === 1) {
+                return this.selectItem(0);
+            }
+            if (this.results.length === 0) {
+                this.showNoResults();
+                return;
+            }
+            this.renderResults();
+            this.showDropdown();
+            return;
+        }
+        this.selectedItem = item;
+        this.input.value = item.value ?? item.name;
         this.hideDropdown();
         if (this.options.onSelect) {
-            this.options.onSelect(this.selectedItem);
+            this.options.onSelect(item);
         }
     }
 

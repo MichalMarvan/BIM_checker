@@ -544,25 +544,25 @@ class IDSEditorCore {
             return '';
         }
 
-        // Handle both 'simpleValue' (editor) and 'simple' (parser) types
-        if (restriction.type === 'simpleValue' || restriction.type === 'simple') {
-            return this.escapeHtml(restriction.value || '');
-        } else if (restriction.type === 'pattern' || (restriction.type === 'restriction' && restriction.pattern)) {
-            const patternValue = restriction.value || restriction.pattern || '';
-            return `<code>${t('editor.patternRegex')}: ${this.escapeHtml(patternValue)}</code>`;
-        } else if (restriction.type === 'enumeration' || (restriction.type === 'restriction' && restriction.enumeration)) {
-            const values = restriction.values || restriction.enumeration || [];
-            return `${t('editor.enumeration')}: [${values.map(v => this.escapeHtml(v)).join(', ')}]`;
-        } else if (restriction.type === 'bounds' || (restriction.type === 'restriction' && (restriction.minInclusive || restriction.maxInclusive))) {
-            return `${t('editor.bounds')}: ${this.escapeHtml(restriction.minInclusive || '∞')} - ${this.escapeHtml(restriction.maxInclusive || '∞')}`;
+        const facets = idsEditorModals.restrictionFacets(restriction);
+        if (!facets) {
+            return this.escapeHtml(restriction.value ?? '');
         }
+        const values = facets.map(facet => this.escapeHtml(facet.value));
+        const symbols = { minInclusive: '≥', minExclusive: '&gt;', maxInclusive: '≤', maxExclusive: '&lt;' };
 
-        // Fallback - try to extract value
-        if (restriction.value !== undefined) {
-            return this.escapeHtml(String(restriction.value));
+        switch (idsEditorModals.restrictionKind(restriction)) {
+            case 'pattern':
+                return `<code>${t('editor.patternRegex')}: ${values[0]}</code>`;
+            case 'enumeration':
+                return `${t('editor.enumeration')}: [${values.join(', ')}]`;
+            case 'bounds':
+                return `${t('editor.bounds')}: ${facets.map((facet, i) => `${symbols[facet.type]} ${values[i]}`).join(', ')}`;
+            default:
+                return facets.length
+                    ? facets.map((facet, i) => `<code>${facet.type}: ${values[i]}</code>`).join(', ')
+                    : this.renderFacetDetails(restriction);
         }
-
-        return this.escapeHtml(JSON.stringify(restriction));
     }
 
     /**

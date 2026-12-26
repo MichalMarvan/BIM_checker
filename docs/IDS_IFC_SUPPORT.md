@@ -1,8 +1,9 @@
 # Podpora IDS 1.0 a IFC
 
 Tato matice popisuje implementované chování BIM Checkeru. Nejde o certifikaci
-buildingSMART. CI používá připnutý release oficiálního IDS 1.0 implementer
-corpus a publikuje JSON i Markdown report s očekávanými výsledky.
+buildingSMART. CI používá připnutý commit větve `development` oficiálního IDS 1.0
+corpusu (`config/buildingsmart-ids-corpus.json`, 334 případů) a publikuje JSON
+i Markdown report s očekávanými výsledky.
 
 ## IDS facety a omezení
 
@@ -15,9 +16,9 @@ corpus a publikuje JSON i Markdown report s očekávanými výsledky.
 | Material facet | Podporováno |
 | PartOf facet a vztah | Podporováno |
 | `simpleValue` | Podporováno |
-| `xs:pattern` včetně více patternů | Podporováno |
+| `xs:pattern` včetně více patternů | Podporováno, syntaxe XML Schema (`^` a `$` jsou běžné znaky) |
 | `xs:enumeration` | Podporováno |
-| Numerické a délkové bounds | Podporováno |
+| Numerické a délkové bounds | Podporováno, meze bez tolerance; tolerance 1e-6 platí jen pro rovnost |
 | `required`, `optional`, `prohibited` cardinality | Podporováno |
 | `minOccurs`, `maxOccurs`, occurrence pravidla | Podporováno |
 | Více hodnot `ifcVersion` | Podporováno jako exchange metadata podle IDS 1.0 |

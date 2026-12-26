@@ -62,16 +62,16 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: buildingSMART/IDS
-          ref: 1effec6f419798ce09617416d258a35bdc58320a
+          ref: 600ff43819c98de7d5e7a541f63eee65929a18c4
           path: .reference/buildingsmart-ids
           fetch-depth: 1
 
       - name: Official buildingSMART IDS conformance
         run: >-
           npm run test:ids-conformance --
-          .reference/buildingsmart-ids/Documentation/testcases
-          --source-ref v1.0.0
-          --source-commit 1effec6f419798ce09617416d258a35bdc58320a
+          .reference/buildingsmart-ids/Tests
+          --source-ref development
+          --source-commit 600ff43819c98de7d5e7a541f63eee65929a18c4
           --json test-results/buildingsmart-ids.json
           --markdown test-results/buildingsmart-ids.md
 

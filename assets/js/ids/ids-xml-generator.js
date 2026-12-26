@@ -347,8 +347,12 @@ class IDSXMLGenerator {
         } else if (restrictionData) {
             const facets = this.restrictionFacets(restrictionData);
             xml += `${indent}  <xs:restriction base="${this.escapeXml(restrictionData.base || 'xs:string')}">\n`;
+            if (restrictionData.annotation) xml += `${indent}    ${restrictionData.annotation}\n`;
             for (const facet of facets) {
-                xml += `${indent}    <xs:${facet.type} value="${this.escapeXml(facet.value)}"/>\n`;
+                const start = `${indent}    <xs:${facet.type} value="${this.escapeXml(facet.value)}"`;
+                xml += facet.annotation
+                    ? `${start}>${facet.annotation}</xs:${facet.type}>\n`
+                    : `${start}/>\n`;
             }
             xml += `${indent}  </xs:restriction>\n`;
         }
@@ -366,7 +370,7 @@ class IDSXMLGenerator {
         if (Array.isArray(data.facets)) {
             return data.facets
                 .filter(facet => facet && supported.has(facet.type) && facet.value !== undefined)
-                .map(facet => ({ type: facet.type, value: facet.value }));
+                .map(({ type, value, annotation }) => annotation ? { type, value, annotation } : { type, value });
         }
 
         if (data.type === 'enumeration') {

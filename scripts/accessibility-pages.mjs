@@ -81,6 +81,8 @@ try {
                     localStorage.setItem('theme', selectedTheme);
                 }, theme);
                 await page.goto(`http://127.0.0.1:${server.address().port}${route}`, { waitUntil: 'networkidle0', timeout: 30000 });
+                // Colours sampled in the middle of a transition are neither theme, so jump to the end state.
+                await page.addStyleTag({ content: '*,*::before,*::after{transition:none!important;animation-duration:0s!important;animation-delay:0s!important}' });
                 await page.evaluate(selectedTheme => document.documentElement.setAttribute('data-theme', selectedTheme), theme);
                 await scanPage(page, { route, viewport: viewport.name, theme });
 

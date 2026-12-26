@@ -2,119 +2,9 @@
 /* Copyright (C) 2025 Michal Marvan */
 // =======================
 // IFC STRING ENCODING TESTS
-// Tests for decodeIFCString and parseProperty functions
+// Tests for decodeIFCString and parseProperty of viewer-parser.js
 // Covers Tekla Structures export formats
 // =======================
-
-// Helper: Recreate decodeIFCString for testing
-function decodeIFCString(str) {
-    if (!str) return str;
-
-    // Decode \S\X format (ISO 8859-1 supplement)
-    str = str.replace(/\\S\\(.)/g, (m, char) => String.fromCharCode(char.charCodeAt(0) + 128));
-
-    // Decode \X\XX format (ISO 8859-1 single byte)
-    str = str.replace(/\\X\\([0-9A-F]{2})/gi, (m, hex) => String.fromCharCode(parseInt(hex, 16)));
-
-    // Decode \X2\XXXX...XXXX\X0\ format (UTF-16)
-    str = str.replace(/\\X2\\([0-9A-F]+)\\X0\\/gi, (m, hex) => {
-        let result = '';
-        for (let i = 0; i < hex.length; i += 4) {
-            const codePoint = parseInt(hex.substr(i, 4), 16);
-            result += String.fromCharCode(codePoint);
-        }
-        return result;
-    });
-
-    // Decode \X4\XXXXXXXX\X0\ format (UTF-32)
-    str = str.replace(/\\X4\\([0-9A-F]+)\\X0\\/gi, (m, hex) => {
-        let result = '';
-        for (let i = 0; i < hex.length; i += 8) {
-            const codePoint = parseInt(hex.substr(i, 8), 16);
-            result += String.fromCodePoint(codePoint);
-        }
-        return result;
-    });
-
-    return str;
-}
-
-// Helper: Recreate splitParams for testing
-function splitParams(params) {
-    const parts = [];
-    let current = '';
-    let depth = 0;
-    let inString = false;
-
-    for (let i = 0; i < params.length; i++) {
-        const char = params[i];
-        // IFC uses '' (double single quote) for escaped quotes, not \'
-        // So we only toggle string mode on single quotes that are not part of ''
-        if (char === "'") {
-            if (inString && params[i + 1] === "'") {
-                // This is an escaped quote (''), add both and skip next
-                current += char;
-                current += params[i + 1];
-                i++;
-                continue;
-            }
-            inString = !inString;
-        }
-        if (!inString) {
-            if (char === '(') depth++;
-            else if (char === ')') depth--;
-            else if (char === ',' && depth === 0) {
-                parts.push(current.trim());
-                current = '';
-                continue;
-            }
-        }
-        current += char;
-    }
-    if (current) parts.push(current.trim());
-    return parts;
-}
-
-// Helper: Recreate parseProperty for testing
-function parseProperty(params) {
-    const parts = splitParams(params);
-    if (parts.length < 3) return null;
-    const rawName = parts[0].replace(/'/g, '');
-    const name = decodeIFCString(rawName);
-    let value = parts[2] || '';
-
-    if (value === '$' || value.trim() === '') {
-        return { name, value: '' };
-    }
-
-    const stringMatch = value.match(/IFC(?:LABEL|TEXT|IDENTIFIER|DESCRIPTIVEMEASURE)\s*\(\s*'([^']*)'\s*\)/i);
-    if (stringMatch) {
-        value = decodeIFCString(stringMatch[1]);
-        return { name, value };
-    }
-
-    const booleanMatch = value.match(/IFCBOOLEAN\s*\(\s*\.(T|F)\.\s*\)/i);
-    if (booleanMatch) {
-        value = booleanMatch[1].toUpperCase() === 'T' ? 'TRUE' : 'FALSE';
-        return { name, value };
-    }
-
-    const logicalMatch = value.match(/IFCLOGICAL\s*\(\s*\.(T|F|U)\.\s*\)/i);
-    if (logicalMatch) {
-        const v = logicalMatch[1].toUpperCase();
-        value = v === 'T' ? 'TRUE' : v === 'F' ? 'FALSE' : 'UNKNOWN';
-        return { name, value };
-    }
-
-    const numericMatch = value.match(/IFC(?:[A-Z]+)?(?:MEASURE)?\s*\(\s*([+-]?\d+\.?\d*(?:[eE][+-]?\d+)?)\s*\)/i);
-    if (numericMatch) {
-        value = numericMatch[1];
-        return { name, value };
-    }
-
-    return { name, value };
-}
-
 
 // =======================
 // TEST SUITES
@@ -511,5 +401,22 @@ describe('splitParams - IFC Parameter Splitting', () => {
         expect(parts.length).toBe(4);
         expect(parts[0]).toBe("'\\X2\\0053017D005F005600FD0161006B0061\\X0\\'");
         expect(parts[2]).toBe('IFCLENGTHMEASURE(200)');
+    });
+});
+
+describe('IFC String Encoding - escaped backslash', () => {
+    const decoders = {
+        'viewer-parser': value => window.decodeIFCString(value),
+        'ifc-params': value => window.IfcParams.decodeIFCString(value)
+    };
+    for (const [name, decode] of Object.entries(decoders)) {
+        it(`${name}: reads \\\\ as one backslash and does not decode what follows`, () => {
+            expect(decode('C:\\\\X\\\\41')).toBe('C:\\X\\41');
+            expect(decode('a\\\\\\X\\E1')).toBe('a\\á');
+        });
+    }
+
+    it('keeps the apostrophe in a property set name', () => {
+        expect(window.parsePropertySet("'g',$,'O''Brien',$,()", new Map()).name).toBe("O'Brien");
     });
 });

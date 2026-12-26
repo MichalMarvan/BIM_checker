@@ -14,7 +14,9 @@ function pickPsetLookupVersion(ifcVersionStr) {
     const tokens = (ifcVersionStr || '').trim().split(/\s+/).filter(Boolean);
     const PRIORITY = ['IFC4X3_ADD2', 'IFC4', 'IFC2X3'];
     for (const v of PRIORITY) {
-        if (tokens.includes(v)) return v;
+        if (tokens.includes(v)) {
+            return v;
+        }
     }
     return tokens[0] || 'IFC4';
 }
@@ -26,6 +28,8 @@ class IDSEditorModals {
         this.currentIfcVersion = 'IFC4'; // Default IFC version
         this.applicabilityFacets = []; // For auto-transfer to requirements
         this._dictionaryCache = null; // Cached dictionary list
+        this._fields = {};
+        this._value = null;
         this.initializeModals();
     }
 
@@ -194,16 +198,109 @@ class IDSEditorModals {
     }
 
     /**
+     * Form text of a facet parameter. The parameter is remembered, so that readField() can
+     * return it untouched when the user did not change the text.
+     */
+    fieldText(id, param) {
+        const facets = this.restrictionFacets(param);
+        const text = facets
+            ? facets.map(facet => facet.value).join(facets[0]?.type === 'pattern' ? '|' : ', ')
+            : this.extractSimpleValue(param);
+        this._fields[id] = { param, text, facets };
+        return text;
+    }
+
+    /** Parameter for the current text of a field; null when it is empty. */
+    readField(id) {
+        const text = document.getElementById(id).value.trim();
+        const field = this._fields[id];
+        if (field?.param && text === field.text.trim()) {
+            return field.param;
+        }
+        if (!text) {
+            return null;
+        }
+        const type = field?.facets?.[0]?.type;
+        if (type === 'pattern') {
+            return { type: 'pattern', value: text };
+        }
+        if (type === 'enumeration') {
+            return { type: 'enumeration', values: text.split(',').map(value => value.trim()).filter(Boolean) };
+        }
+        return { type: 'simpleValue', value: text };
+    }
+
+    /** Facets of a restriction in any of the parser and editor shapes, null for a simple value. */
+    restrictionFacets(value) {
+        if (!value || typeof value === 'string') {
+            return null;
+        }
+        if (value.type === 'simple' || value.type === 'simpleValue') {
+            return null;
+        }
+        return IDSXMLGenerator.prototype.restrictionFacets.call(null, value);
+    }
+
+    /**
+     * Form that can edit a value: simpleValue, pattern, enumeration, bounds, or `other` for
+     * restrictions that are only shown and kept as they are.
+     */
+    restrictionKind(value) {
+        const facets = this.restrictionFacets(value);
+        if (!facets) {
+            return 'simpleValue';
+        }
+        const types = facets.map(facet => facet.type);
+        const only = pattern => types.length > 0 && types.every(type => pattern.test(type));
+        if (only(/^enumeration$/)) {
+            return 'enumeration';
+        }
+        if (only(/^pattern$/) && types.length === 1) {
+            return 'pattern';
+        }
+        const single = prefix => types.filter(type => type.startsWith(prefix)).length <= 1;
+        if (only(/^(min|max)(In|Ex)clusive$/) && single('min') && single('max')) {
+            return 'bounds';
+        }
+        return types.length === 0 ? value.type : 'other';
+    }
+
+    /** Buttons and fields for a facet value. */
+    getValueSection(value, kinds) {
+        const kind = this.restrictionKind(value);
+        this._value = { original: value || null, kind, current: kind };
+        const labels = {
+            simpleValue: 'editor.simpleValue', pattern: 'editor.patternRegex', enumeration: 'editor.enumeration',
+            bounds: 'editor.bounds', other: 'editor.otherRestriction'
+        };
+        const shown = kinds.includes(kind) ? kinds : [...kinds, kind];
+        const section = `
+            <div class="form-group">
+                <label>${t('editor.valueRestriction')}</label>
+                <div class="restriction-types">
+                    ${shown.map(type => `<button type="button" class="restriction-type-btn ${type === kind ? 'active' : ''}" data-type="${type}" onclick="idsEditorModals.selectRestrictionType('${type}')">${t(labels[type])}</button>`).join('')}
+                </div>
+                <small>${t('editor.anyValueAllowed')}</small>
+            </div>
+
+            <div id="restrictionFields">
+                ${this.getRestrictionFields(kind, value)}
+            </div>
+        `;
+        return section;
+    }
+
+    /** Remembers what an untouched value section reads as; call once the form is in the page. */
+    rememberValue() {
+        this._value.snapshot = JSON.stringify(this.getRestrictionData(this._value.kind));
+    }
+
+    /**
      * Show Entity form
      */
     showEntityForm(data = {}) {
         document.getElementById('modalTitle').textContent = t('editor.entityFacet');
 
-        // Extract name value - data.name can be string or object {type: 'simpleValue', value: '...'}
-        const nameValue = this.extractSimpleValue(data.name);
-        const predefinedTypeValue = this.extractSimpleValue(data.predefinedType);
-
-        // Generate datalist options from IFC_ENTITY_TYPES
         const datalistOptions = window.IFC_ENTITY_TYPES
             ? window.IFC_ENTITY_TYPES.map(type => `<option value="${type}">`).join('')
             : '';
@@ -211,7 +308,7 @@ class IDSEditorModals {
         document.getElementById('modalBody').innerHTML = `
             <div class="form-group">
                 <label>${t('editor.entityNameLabel')}</label>
-                <input type="text" id="entityName" list="ifcEntityTypes" value="${this.escapeAttr(nameValue)}" placeholder="${t('editor.example')} IFCWALL" autocomplete="off">
+                <input type="text" id="entityName" list="ifcEntityTypes" value="${this.escapeAttr(this.fieldText('entityName', data.name))}" placeholder="${t('editor.example')} IFCWALL" autocomplete="off">
                 <datalist id="ifcEntityTypes">
                     ${datalistOptions}
                 </datalist>
@@ -220,7 +317,7 @@ class IDSEditorModals {
 
             <div class="form-group">
                 <label>${t('editor.predefinedType')}</label>
-                <input type="text" id="entityPredefinedType" value="${this.escapeAttr(predefinedTypeValue)}" placeholder="${t('editor.example')} SOLIDWALL">
+                <input type="text" id="entityPredefinedType" value="${this.escapeAttr(this.fieldText('entityPredefinedType', data.predefinedType))}" placeholder="${t('editor.example')} SOLIDWALL">
                 <small>${t('editor.predefinedTypeDesc')}</small>
             </div>
         `;
@@ -230,26 +327,11 @@ class IDSEditorModals {
      * Show Property form
      */
     showPropertyForm(data = {}) {
-        console.log('showPropertyForm called with data:', data);
-
-        // Extrahuj hodnoty z objektů pokud jsou
-        const propertySetValue = this.extractSimpleValue(data.propertySet);
-        const baseNameValue = this.extractSimpleValue(data.baseName);
-
-        // Store bSDD URI for editing
         this._currentBsddPropertyUri = data.uri || null;
         this._bsddPropertyResults = [];
 
-        // Get PropertySets for current IFC version (used as fallback).
-        // Use pickPsetLookupVersion so multi-value strings like "IFC4 IFC4X3_ADD2" resolve correctly.
-        const propertySets = window.getPropertySetsForVersion
-            ? window.getPropertySetsForVersion(pickPsetLookupVersion(this.currentIfcVersion))
-            : (window.IFC_PROPERTY_SETS || []);
-
-        // Generate datalist options from IFC_PROPERTY_SETS
-        const psetDatalistOptions = propertySets
-            ? propertySets.map(pset => `<option value="${pset}">`).join('')
-            : '';
+        // Multi-value strings like "IFC4 IFC4X3_ADD2" resolve through pickPsetLookupVersion.
+        const propertySets = window.getPropertySetsForVersion(pickPsetLookupVersion(this.currentIfcVersion));
 
         document.getElementById('modalTitle').textContent = `${t('editor.propertyFacet')} (${this.currentIfcVersion})`;
         document.getElementById('modalBody').innerHTML = `
@@ -265,9 +347,6 @@ class IDSEditorModals {
             <div class="form-group">
                 <label>${t('editor.propertySetNameLabel')}</label>
                 <div id="propertySetContainer"></div>
-                <datalist id="ifcPropertySets">
-                    ${psetDatalistOptions}
-                </datalist>
                 <small>${t('editor.propertySetName')} (${propertySets.length} ${t('editor.availableFor')} ${this.currentIfcVersion})</small>
             </div>
 
@@ -283,104 +362,33 @@ class IDSEditorModals {
 
             <div class="form-group">
                 <label>${t('editor.dataType')}</label>
-                <select id="propertyDataType">
-                    <option value="">${t('editor.notSpecified')}</option>
-                    <option value="IFCBOOLEAN" ${data.dataType === 'IFCBOOLEAN' ? 'selected' : ''}>IFCBOOLEAN</option>
-                    <option value="IFCINTEGER" ${data.dataType === 'IFCINTEGER' ? 'selected' : ''}>IFCINTEGER</option>
-                    <option value="IFCREAL" ${data.dataType === 'IFCREAL' ? 'selected' : ''}>IFCREAL</option>
-                    <option value="IFCLABEL" ${data.dataType === 'IFCLABEL' ? 'selected' : ''}>IFCLABEL</option>
-                    <option value="IFCTEXT" ${data.dataType === 'IFCTEXT' ? 'selected' : ''}>IFCTEXT</option>
-                </select>
+                <select id="propertyDataType">${this.getDataTypeOptions(data.dataType || '')}</select>
             </div>
 
-            <div class="form-group">
-                <label>${t('editor.valueRestriction')}</label>
-                <div class="restriction-types">
-                    <button class="restriction-type-btn ${this.getActiveRestrictionType(data.value, 'simpleValue')}" data-type="simpleValue" onclick="idsEditorModals.selectRestrictionType('simpleValue')">${t('editor.simpleValue')}</button>
-                    <button class="restriction-type-btn ${this.getActiveRestrictionType(data.value, 'pattern')}" data-type="pattern" onclick="idsEditorModals.selectRestrictionType('pattern')">${t('editor.patternRegex')}</button>
-                    <button class="restriction-type-btn ${this.getActiveRestrictionType(data.value, 'enumeration')}" data-type="enumeration" onclick="idsEditorModals.selectRestrictionType('enumeration')">${t('editor.enumeration')}</button>
-                    <button class="restriction-type-btn ${this.getActiveRestrictionType(data.value, 'bounds')}" data-type="bounds" onclick="idsEditorModals.selectRestrictionType('bounds')">${t('editor.bounds')}</button>
-                </div>
-                <small>${t('editor.anyValueAllowed')}</small>
-            </div>
-
-            <div id="restrictionFields">
-                ${this.getRestrictionFields(data.value || { type: 'simpleValue', value: '' })}
-            </div>
+            ${this.getValueSection(data.value, ['simpleValue', 'pattern', 'enumeration', 'bounds'])}
         `;
+        this.rememberValue();
 
-        // Initialize bSDD autocomplete for PropertySet
         new BsddAutocomplete({
             container: document.getElementById('propertySetContainer'),
             inputId: 'propertySet',
             placeholder: `${t('editor.example')} Pset_WallCommon`,
-            initialValue: propertySetValue,
+            initialValue: this.fieldText('propertySet', data.propertySet),
             dictionaryFilterId: 'bsddDictFilterProp',
-            onSearch: (query, dictUri) => BsddApi.debouncedSearch(query, dictUri),
-            onSelect: (item) => {
-                // When a bSDD class is selected as PropertySet, load its properties
-                if (item.uri) {
-                    BsddApi.getClassProperties(item.uri).then(props => {
-                        this._bsddPropertyResults = props;
-                    }).catch(e => console.warn('Failed to load class properties:', e));
-                }
-            }
+            onSearch: (query, dictUri) => this.searchPropertySets(query, dictUri, propertySets)
         });
 
-        // Initialize bSDD autocomplete for baseName
         new BsddAutocomplete({
             container: document.getElementById('propertyBaseNameContainer'),
             inputId: 'propertyBaseName',
             placeholder: `${t('editor.example')} FireRating`,
-            initialValue: baseNameValue,
+            initialValue: this.fieldText('propertyBaseName', data.baseName),
             dictionaryFilterId: 'bsddDictFilterProp',
-            onSearch: (query, dictUri) => {
-                // Search locally in cached bSDD property results first
-                if (this._bsddPropertyResults && this._bsddPropertyResults.length > 0) {
-                    const lowerQuery = query.toLowerCase();
-                    const localResults = this._bsddPropertyResults
-                        .filter(p => p.name.toLowerCase().includes(lowerQuery))
-                        .map(p => ({
-                            name: p.name,
-                            code: p.propertySet || '',
-                            uri: p.uri,
-                            dictionaryName: p.propertySet || ''
-                        }));
-                    if (localResults.length > 0) {
-                        return Promise.resolve(localResults);
-                    }
-                }
-                // Fall back to API search
-                return BsddApi.debouncedSearch(query, dictUri);
-            },
-            onSelect: (item) => {
-                this._currentBsddPropertyUri = item.uri || null;
-                // Auto-set dataType if mappable
-                if (item.dataType) {
-                    const dataTypeMap = {
-                        'Boolean': 'IFCBOOLEAN',
-                        'Integer': 'IFCINTEGER',
-                        'Real': 'IFCREAL',
-                        'String': 'IFCLABEL',
-                        'Text': 'IFCTEXT'
-                    };
-                    const mapped = dataTypeMap[item.dataType];
-                    if (mapped) {
-                        const dtSelect = document.getElementById('propertyDataType');
-                        if (dtSelect) dtSelect.value = mapped;
-                    }
-                }
-                // Show URI display
-                const uriDisplay = document.getElementById('bsddPropertyUriDisplay');
-                if (uriDisplay && item.uri) {
-                    uriDisplay.style.display = '';
-                    uriDisplay.querySelector('span').textContent = item.uri;
-                }
-            }
+            onSearch: (query, dictUri) => this.searchProperties(query, dictUri),
+            onSelect: (item) => this.applyBsddProperty(item)
         });
 
-        // Initialize dictionary filter autocomplete with IFC dictionary pre-selected
-        // (Property facets usually target IFC PropertySets, so default to the matching IFC dict).
+        // Property facets usually target IFC property sets, so the matching IFC dictionary is the default.
         this._initDictionaryFilter(
             'bsddDictFilterPropContainer',
             'bsddDictFilterProp',
@@ -390,30 +398,84 @@ class IDSEditorModals {
         this.openModal();
     }
 
+    /** Data types of the current IFC versions, the common ones first; an unknown current one stays selectable. */
+    getDataTypeOptions(current) {
+        const common = ['IFCLABEL', 'IFCTEXT', 'IFCIDENTIFIER', 'IFCBOOLEAN', 'IFCINTEGER', 'IFCREAL'];
+        const versions = String(this.currentIfcVersion || 'IFC4').trim().split(/\s+/);
+        const others = window.getDataTypesForVersions(versions).filter(type => !common.includes(type));
+        const known = common.includes(current) || others.includes(current);
+        const option = type => `<option value="${this.escapeAttr(type)}" ${type === current ? 'selected' : ''}>${this.escapeHtml(type)}</option>`;
+        return `
+            <option value="">${t('editor.notSpecified')}</option>
+            ${current && !known ? option(current) : ''}
+            ${common.map(option).join('')}
+            <optgroup label="${this.escapeAttr(t('editor.otherDataTypes'))}">${others.map(option).join('')}</optgroup>
+        `;
+    }
+
     /**
-     * Get active class for restriction type button
+     * Property sets for a query: official names first, then bSDD classes, which open the list
+     * of their property sets (a class name is not a property set name).
      */
-    getActiveRestrictionType(value, checkType) {
-        if (!value) {
-            return checkType === 'simpleValue' ? 'active' : '';
-        }
+    async searchPropertySets(query, dictionaryUri, officialNames) {
+        const lowerQuery = query.toLowerCase();
+        const official = officialNames
+            .filter(name => name.toLowerCase().includes(lowerQuery))
+            .slice(0, 20)
+            .map(name => ({ name, code: '', dictionaryName: 'IFC' }));
+        const search = BsddApi.debouncedSearch(query, dictionaryUri);
+        const classes = await (official.length
+            ? search.catch(error => {
+                if (error.name === 'SupersededError') {
+                    throw error;
+                }
+                return [];
+            })
+            : search);
+        return official.concat(classes.map(item => ({ ...item, expand: () => this.loadClassPropertySets(item) })));
+    }
 
-        // Normalize type from parser format
-        let type = value.type || 'simpleValue';
-        if (type === 'simple') {
-            type = 'simpleValue';
-        }
-        if (type === 'restriction' && value.pattern) {
-            type = 'pattern';
-        }
-        if (type === 'restriction' && value.enumeration) {
-            type = 'enumeration';
-        }
-        if (type === 'restriction' && (value.minInclusive || value.maxInclusive)) {
-            type = 'bounds';
-        }
+    async loadClassPropertySets(item) {
+        this._bsddPropertyResults = await BsddApi.getClassProperties(item.uri);
+        const names = [...new Set(this._bsddPropertyResults.map(property => property.propertySet).filter(Boolean))];
+        return names.map(name => ({ name, code: '', dictionaryName: item.name }));
+    }
 
-        return type === checkType ? 'active' : '';
+    /** Properties of the picked class first, then the whole bSDD. */
+    searchProperties(query, dictionaryUri) {
+        const lowerQuery = query.toLowerCase();
+        const local = this._bsddPropertyResults
+            .filter(property => [property.name, property.code].some(text => text.toLowerCase().includes(lowerQuery)))
+            .map(property => ({ ...property, value: property.code, dictionaryName: property.propertySet }));
+        return local.length
+            ? Promise.resolve(local)
+            : BsddApi.debouncedSearch(query, dictionaryUri, BsddApi.searchProperties);
+    }
+
+    /** Takes over everything bSDD knows about the picked property. */
+    applyBsddProperty(item) {
+        this._currentBsddPropertyUri = item.uri || null;
+        if (item.propertySet) {
+            document.getElementById('propertySet').value = item.propertySet;
+        }
+        const byBsddType = { Boolean: 'IFCBOOLEAN', Integer: 'IFCINTEGER', Real: 'IFCREAL', String: 'IFCLABEL', Text: 'IFCTEXT' };
+        const dataType = item.ifcDataType || byBsddType[item.dataType];
+        if (dataType) {
+            document.getElementById('propertyDataType').innerHTML = this.getDataTypeOptions(dataType);
+        }
+        this.showBsddUri('bsddPropertyUriDisplay', item.uri);
+    }
+
+    showBsddUri(elementId, uri) {
+        const display = document.getElementById(elementId);
+        display.style.display = uri ? '' : 'none';
+        display.querySelector('span').textContent = uri || '';
+    }
+
+    /** Writes a value picked in bSDD into the value section. */
+    setSimpleValue(value) {
+        this.selectRestrictionType('simpleValue');
+        document.getElementById('restrictionValue').value = value;
     }
 
     /**
@@ -426,34 +488,20 @@ class IDSEditorModals {
 
             <div class="form-group">
                 <label>${t('editor.attributeNameLabel')}</label>
-                <input type="text" id="attributeName" value="${this.escapeAttr(data.name || '')}" placeholder="${t('editor.example')} Name, GlobalId, Description">
+                <input type="text" id="attributeName" value="${this.escapeAttr(this.fieldText('attributeName', data.name))}" placeholder="${t('editor.example')} Name, GlobalId, Description">
                 <small>${t('editor.attributeName')}</small>
             </div>
 
-            <div class="form-group">
-                <label>${t('editor.valueRestriction')}</label>
-                <div class="restriction-types">
-                    <button class="restriction-type-btn ${!data.value || data.value.type === 'simpleValue' ? 'active' : ''}" data-type="simpleValue" onclick="idsEditorModals.selectRestrictionType('simpleValue')">${t('editor.simpleValue')}</button>
-                    <button class="restriction-type-btn ${data.value?.type === 'pattern' ? 'active' : ''}" data-type="pattern" onclick="idsEditorModals.selectRestrictionType('pattern')">${t('editor.patternRegex')}</button>
-                    <button class="restriction-type-btn ${data.value?.type === 'enumeration' ? 'active' : ''}" data-type="enumeration" onclick="idsEditorModals.selectRestrictionType('enumeration')">${t('editor.enumeration')}</button>
-                </div>
-            </div>
-
-            <div id="restrictionFields">
-                ${this.getRestrictionFields(data.value || { type: 'simpleValue', value: '' })}
-            </div>
+            ${this.getValueSection(data.value, ['simpleValue', 'pattern', 'enumeration', 'bounds'])}
         `;
+        this.rememberValue();
     }
 
     /**
      * Show Classification form
      */
     showClassificationForm(data = {}) {
-        // Store bSDD URI for editing
         this._currentBsddUri = data.uri || null;
-
-        const systemValue = this.extractSimpleValue(data.system);
-        const valueValue = this.extractSimpleValue(data.value);
 
         document.getElementById('modalTitle').textContent = t('editor.classificationFacet');
         document.getElementById('modalBody').innerHTML = `
@@ -467,8 +515,14 @@ class IDSEditorModals {
             </div>
 
             <div class="form-group">
+                <label>${t('bsdd.searchClass')}</label>
+                <div id="bsddClassContainer"></div>
+                <small>${t('bsdd.searchClassDesc')}</small>
+            </div>
+
+            <div class="form-group">
                 <label>${t('editor.classSystemLabel')}</label>
-                <div id="classificationSystemContainer"></div>
+                <input type="text" id="classificationSystem" value="${this.escapeAttr(this.fieldText('classificationSystem', data.system))}" placeholder="${this.escapeAttr(t('editor.example'))} Uniclass, OmniClass">
                 <small>${t('editor.classSystem')}</small>
             </div>
 
@@ -476,61 +530,42 @@ class IDSEditorModals {
                 ${t('bsdd.uri')}: <span>${this.escapeHtml(this._currentBsddUri || '')}</span>
             </div>
 
-            <div class="form-group">
-                <label>${t('editor.classValueLabel')}</label>
-                <input type="text" id="classificationValue" value="${this.escapeAttr(valueValue)}" placeholder="${this.escapeAttr(t('editor.example'))} Ss_25_10_20">
-                <small>${t('editor.classValue')}</small>
-            </div>
-
-            <div class="form-group">
-                <label>${t('editor.valueRestrictionType')}</label>
-                <div class="restriction-types">
-                    <button class="restriction-type-btn ${!data.valueRestriction || data.valueRestriction.type === 'simpleValue' ? 'active' : ''}" data-type="simpleValue" onclick="idsEditorModals.selectRestrictionType('simpleValue')">${t('editor.simpleValue')}</button>
-                    <button class="restriction-type-btn ${data.valueRestriction?.type === 'pattern' ? 'active' : ''}" data-type="pattern" onclick="idsEditorModals.selectRestrictionType('pattern')">${t('editor.patternRegex')}</button>
-                </div>
-            </div>
-
-            <div id="restrictionFields">
-                ${this.getRestrictionFields(data.valueRestriction || { type: 'simpleValue', value: valueValue })}
-            </div>
+            ${this.getValueSection(data.value, ['simpleValue', 'pattern', 'enumeration'])}
         `;
+        this.rememberValue();
 
-        // Initialize bSDD autocomplete for Classification System
         new BsddAutocomplete({
-            container: document.getElementById('classificationSystemContainer'),
-            inputId: 'classificationSystem',
-            placeholder: `${t('editor.example')} Uniclass, OmniClass`,
-            initialValue: systemValue,
+            container: document.getElementById('bsddClassContainer'),
+            inputId: 'bsddClass',
+            placeholder: `${t('editor.example')} Wall`,
+            initialValue: '',
             dictionaryFilterId: 'bsddDictFilter',
             onSearch: (query, dictUri) => BsddApi.debouncedSearch(query, dictUri),
-            onSelect: (item) => {
-                this._currentBsddUri = item.uri || null;
-                // Auto-fill classification value with item code
-                if (item.code) {
-                    const valueInput = document.getElementById('classificationValue');
-                    if (valueInput) valueInput.value = item.code;
-                }
-                // Show URI display
-                const uriDisplay = document.getElementById('bsddUriDisplay');
-                if (uriDisplay && item.uri) {
-                    uriDisplay.style.display = '';
-                    uriDisplay.querySelector('span').textContent = item.uri;
-                }
-            }
+            onSelect: (item) => this.applyBsddClass(item)
         });
 
-        // Initialize dictionary filter autocomplete
         this._initDictionaryFilter('bsddDictFilterContainer', 'bsddDictFilter');
+    }
+
+    /** A bSDD class classifies by its code; the classification system is its dictionary. */
+    async applyBsddClass(item) {
+        this._currentBsddUri = item.uri || null;
+        this.setSimpleValue(item.code || item.name);
+        this.showBsddUri('bsddUriDisplay', item.uri);
+        const systemInput = document.getElementById('classificationSystem');
+        systemInput.value = item.dictionaryName || '';
+        const dictionaries = await BsddApi.getDictionaries().catch(() => []);
+        const dictionary = dictionaries.find(entry => entry.uri === item.dictionaryUri);
+        if (dictionary) {
+            systemInput.value = dictionary.name;
+        }
     }
 
     /**
      * Show Material form
      */
     showMaterialForm(data = {}) {
-        // Store bSDD URI for editing
         this._currentBsddMaterialUri = data.uri || null;
-
-        const valueValue = this.extractSimpleValue(data.value);
 
         document.getElementById('modalTitle').textContent = t('editor.materialFacet');
         document.getElementById('modalBody').innerHTML = `
@@ -544,49 +579,33 @@ class IDSEditorModals {
             </div>
 
             <div class="form-group">
-                <label>${t('editor.materialValueLabel')}</label>
-                <div id="materialValueContainer"></div>
-                <small>${t('editor.materialName')}</small>
+                <label>${t('bsdd.searchMaterial')}</label>
+                <div id="bsddMaterialContainer"></div>
+                <small>${t('bsdd.searchMaterialDesc')}</small>
             </div>
 
             <div class="bsdd-uri-display" id="bsddMaterialUriDisplay" style="${this._currentBsddMaterialUri ? '' : 'display:none;'}">
                 ${t('bsdd.uri')}: <span>${this.escapeHtml(this._currentBsddMaterialUri || '')}</span>
             </div>
 
-            <div class="form-group">
-                <label>${t('editor.valueRestrictionType')}</label>
-                <div class="restriction-types">
-                    <button class="restriction-type-btn ${!data.valueRestriction || data.valueRestriction.type === 'simpleValue' ? 'active' : ''}" data-type="simpleValue" onclick="idsEditorModals.selectRestrictionType('simpleValue')">${t('editor.simpleValue')}</button>
-                    <button class="restriction-type-btn ${data.valueRestriction?.type === 'pattern' ? 'active' : ''}" data-type="pattern" onclick="idsEditorModals.selectRestrictionType('pattern')">${t('editor.patternRegex')}</button>
-                    <button class="restriction-type-btn ${data.valueRestriction?.type === 'enumeration' ? 'active' : ''}" data-type="enumeration" onclick="idsEditorModals.selectRestrictionType('enumeration')">${t('editor.enumeration')}</button>
-                </div>
-            </div>
-
-            <div id="restrictionFields">
-                ${this.getRestrictionFields(data.valueRestriction || { type: 'simpleValue', value: valueValue })}
-            </div>
+            ${this.getValueSection(data.value, ['simpleValue', 'pattern', 'enumeration'])}
         `;
+        this.rememberValue();
 
-        // Initialize bSDD autocomplete for Material Value
         new BsddAutocomplete({
-            container: document.getElementById('materialValueContainer'),
-            inputId: 'materialValue',
+            container: document.getElementById('bsddMaterialContainer'),
+            inputId: 'bsddMaterial',
             placeholder: `${t('editor.example')} Concrete, Steel`,
-            initialValue: valueValue,
+            initialValue: '',
             dictionaryFilterId: 'bsddDictFilterMat',
             onSearch: (query, dictUri) => BsddApi.debouncedSearch(query, dictUri),
             onSelect: (item) => {
                 this._currentBsddMaterialUri = item.uri || null;
-                // Show URI display
-                const uriDisplay = document.getElementById('bsddMaterialUriDisplay');
-                if (uriDisplay && item.uri) {
-                    uriDisplay.style.display = '';
-                    uriDisplay.querySelector('span').textContent = item.uri;
-                }
+                this.setSimpleValue(item.name);
+                this.showBsddUri('bsddMaterialUriDisplay', item.uri);
             }
         });
 
-        // Initialize dictionary filter autocomplete
         this._initDictionaryFilter('bsddDictFilterMatContainer', 'bsddDictFilterMat');
     }
 
@@ -595,21 +614,23 @@ class IDSEditorModals {
      */
     showPartOfForm(data = {}) {
         const entity = data.entity && typeof data.entity === 'object' ? data.entity : { name: data.entity };
-        const entityName = this.extractSimpleValue(entity.name);
-        const predefinedType = this.extractSimpleValue(entity.predefinedType);
+        const relations = [
+            'IFCRELAGGREGATES', 'IFCRELASSIGNSTOGROUP', 'IFCRELCONTAINEDINSPATIALSTRUCTURE', 'IFCRELNESTS',
+            'IFCRELVOIDSELEMENT IFCRELFILLSELEMENT'
+        ];
         document.getElementById('modalTitle').textContent = t('editor.partOfFacet');
         document.getElementById('modalBody').innerHTML = `
             ${this.getFacetCardinalityField(data.cardinality || 'required', false)}
 
             <div class="form-group">
                 <label>${t('editor.parentEntityLabel')}</label>
-                <input type="text" id="partOfEntity" value="${this.escapeAttr(entityName)}" placeholder="${this.escapeAttr(t('editor.example'))} IFCBUILDING">
+                <input type="text" id="partOfEntity" value="${this.escapeAttr(this.fieldText('partOfEntity', entity.name))}" placeholder="${this.escapeAttr(t('editor.example'))} IFCBUILDING">
                 <small>${t('editor.parentEntity')}</small>
             </div>
 
             <div class="form-group">
                 <label>${t('editor.predefinedType')}</label>
-                <input type="text" id="partOfPredefinedType" value="${this.escapeAttr(predefinedType)}" placeholder="${this.escapeAttr(t('editor.example'))} ELEMENT">
+                <input type="text" id="partOfPredefinedType" value="${this.escapeAttr(this.fieldText('partOfPredefinedType', entity.predefinedType))}" placeholder="${this.escapeAttr(t('editor.example'))} ELEMENT">
                 <small>${t('editor.predefinedTypeDesc')}</small>
             </div>
 
@@ -617,11 +638,7 @@ class IDSEditorModals {
                 <label>${t('editor.relationTypeLabel')}</label>
                 <select id="partOfRelation">
                     <option value="">${t('editor.allRelations')}</option>
-                    <option value="IFCRELAGGREGATES" ${data.relation === 'IFCRELAGGREGATES' ? 'selected' : ''}>IFCRELAGGREGATES</option>
-                    <option value="IFCRELASSIGNSTOGROUP" ${data.relation === 'IFCRELASSIGNSTOGROUP' ? 'selected' : ''}>IFCRELASSIGNSTOGROUP</option>
-                    <option value="IFCRELCONTAINEDINSPATIALSTRUCTURE" ${data.relation === 'IFCRELCONTAINEDINSPATIALSTRUCTURE' ? 'selected' : ''}>IFCRELCONTAINEDINSPATIALSTRUCTURE</option>
-                    <option value="IFCRELNESTS" ${data.relation === 'IFCRELNESTS' ? 'selected' : ''}>IFCRELNESTS</option>
-                    <option value="IFCRELVOIDSELEMENT IFCRELFILLSELEMENT" ${data.relation === 'IFCRELVOIDSELEMENT IFCRELFILLSELEMENT' ? 'selected' : ''}>IFCRELVOIDSELEMENT IFCRELFILLSELEMENT</option>
+                    ${relations.map(name => `<option value="${name}" ${data.relation === name ? 'selected' : ''}>${name}</option>`).join('')}
                 </select>
                 <small>${t('editor.relationTypeDesc')}</small>
             </div>
@@ -629,50 +646,17 @@ class IDSEditorModals {
     }
 
     /**
-     * Get restriction fields HTML based on type
+     * Get restriction fields HTML for a kind of value (see restrictionKind)
      */
-    getRestrictionFields(restriction) {
-        console.log('getRestrictionFields called with:', restriction);
+    getRestrictionFields(kind, value) {
+        const facets = this.restrictionFacets(value) || [];
 
-        // Handle case when restriction is undefined or null
-        if (!restriction) {
-            restriction = { type: 'simpleValue', value: '' };
-        }
-
-        // Normalize type (parser uses 'simple', editor uses 'simpleValue')
-        let type = restriction.type || 'simpleValue';
-        if (type === 'simple') {
-            type = 'simpleValue';
-        }
-        if (type === 'restriction' && restriction.pattern) {
-            type = 'pattern';
-        }
-        if (type === 'restriction' && restriction.enumeration) {
-            type = 'enumeration';
-        }
-        if (type === 'restriction' && (restriction.minInclusive || restriction.maxInclusive)) {
-            type = 'bounds';
-        }
-
-        // Extract value from various formats
-        let value = '';
-        if (restriction.value !== undefined) {
-            value = restriction.value;
-            // If value is nested object, extract it
-            if (typeof value === 'object' && value.value) {
-                value = value.value;
-            }
-        } else if (restriction.pattern) {
-            // Parser format for pattern
-            value = restriction.pattern;
-        }
-
-        switch (type) {
+        switch (kind) {
             case 'simpleValue':
                 return `
                     <div class="form-group">
                         <label>${t('editor.valueLabel')}</label>
-                        <input type="text" id="restrictionValue" value="${this.escapeAttr(value)}" placeholder="${this.escapeAttr(t('editor.enterValue'))}">
+                        <input type="text" id="restrictionValue" value="${this.escapeAttr(this.extractSimpleValue(value))}" placeholder="${this.escapeAttr(t('editor.enterValue'))}">
                     </div>
                 `;
 
@@ -680,93 +664,83 @@ class IDSEditorModals {
                 return `
                     <div class="form-group">
                         <label>${t('editor.regexPatternLabel')}</label>
-                        <input type="text" id="restrictionPattern" value="${this.escapeAttr(value)}" placeholder="${this.escapeAttr(t('editor.example'))} ^WALL.*">
+                        <input type="text" id="restrictionPattern" value="${this.escapeAttr(facets[0]?.value ?? '')}" placeholder="${this.escapeAttr(t('editor.example'))} WALL.*">
                         <small>${t('editor.regexPattern')}</small>
                     </div>
                 `;
 
-            case 'enumeration':
-                const values = restriction.values || [];
-                let enumHtml = `
+            case 'enumeration': {
+                const values = facets.length ? facets.map(facet => facet.value) : [''];
+                return `
                     <div class="form-group">
                         <label>${t('editor.enumerationValues')}</label>
                         <div class="enumeration-list" id="enumerationList">
-                `;
-
-                if (values.length === 0) {
-                    enumHtml += `
-                        <div class="enumeration-item">
-                            <input type="text" placeholder="${t('editor.enterValue')}" class="enum-value">
-                            <button type="button" onclick="idsEditorModals.removeEnumValue(this)">✕</button>
-                        </div>
-                    `;
-                } else {
-                    values.forEach(val => {
-                        enumHtml += `
-                            <div class="enumeration-item">
-                                <input type="text" value="${this.escapeAttr(val)}" class="enum-value">
-                                <button type="button" onclick="idsEditorModals.removeEnumValue(this)">✕</button>
-                            </div>
-                        `;
-                    });
-                }
-
-                enumHtml += `
+                            ${values.map(item => this.getEnumItem(item)).join('')}
                         </div>
                         <button type="button" class="add-enum-btn" onclick="idsEditorModals.addEnumValue()">${t('editor.addValue')}</button>
                     </div>
                 `;
-                return enumHtml;
+            }
 
             case 'bounds':
                 return `
                     <div class="bounds-inputs">
-                        <div class="form-group">
-                            <label>${t('editor.minInclusive')}</label>
-                            <input type="number" id="boundsMinInclusive" value="${this.escapeAttr(restriction.minInclusive || '')}" step="any">
-                        </div>
-                        <div class="form-group">
-                            <label>${t('editor.maxInclusive')}</label>
-                            <input type="number" id="boundsMaxInclusive" value="${this.escapeAttr(restriction.maxInclusive || '')}" step="any">
-                        </div>
+                        ${this.getBoundField('Min', facets.find(facet => facet.type.startsWith('min')))}
+                        ${this.getBoundField('Max', facets.find(facet => facet.type.startsWith('max')))}
                     </div>
+                `;
+
+            default:
+                return `
                     <div class="form-group">
-                        <label>${t('editor.baseType')}</label>
-                        <select id="boundsBase">
-                            <option value="xs:decimal" ${restriction.base === 'xs:decimal' ? 'selected' : ''}>${t('editor.decimalType')}</option>
-                            <option value="xs:integer" ${restriction.base === 'xs:integer' ? 'selected' : ''}>${t('editor.integerType')}</option>
-                        </select>
+                        <ul>${facets.map(facet => `<li><code>${this.escapeHtml(facet.type)}: ${this.escapeHtml(facet.value)}</code></li>`).join('')}</ul>
+                        <small>${t('editor.otherRestrictionDesc')}</small>
                     </div>
                 `;
         }
+    }
+
+    getEnumItem(value = '') {
+        return `
+            <div class="enumeration-item">
+                <input type="text" value="${this.escapeAttr(value)}" placeholder="${this.escapeAttr(t('editor.enterValue'))}" class="enum-value">
+                <button type="button" onclick="idsEditorModals.removeEnumValue(this)">✕</button>
+            </div>
+        `;
+    }
+
+    getBoundField(side, facet) {
+        const exclusive = Boolean(facet?.type.endsWith('Exclusive'));
+        const label = this.escapeAttr(t(side === 'Min' ? 'editor.minValue' : 'editor.maxValue'));
+        return `
+            <div class="form-group">
+                <label for="bounds${side}">${label}</label>
+                <input type="number" id="bounds${side}" value="${this.escapeAttr(facet?.value ?? '')}" step="any">
+                <select id="bounds${side}Type" aria-label="${label}">
+                    <option value="Inclusive">${t('editor.inclusive')}</option>
+                    <option value="Exclusive" ${exclusive ? 'selected' : ''}>${t('editor.exclusive')}</option>
+                </select>
+            </div>
+        `;
     }
 
     /**
      * Select restriction type
      */
     selectRestrictionType(type) {
-        // Update button states
         document.querySelectorAll('.restriction-type-btn').forEach(btn => {
-            btn.classList.remove('active');
+            btn.classList.toggle('active', btn.dataset.type === type);
         });
-        event.target.classList.add('active');
-
-        // Update fields
-        document.getElementById('restrictionFields').innerHTML = this.getRestrictionFields({ type });
+        this._value.current = type;
+        document.getElementById('restrictionFields').innerHTML =
+            this.getRestrictionFields(type, type === this._value.kind ? this._value.original : null);
     }
 
     /**
      * Add enumeration value
      */
     addEnumValue() {
-        const list = document.getElementById('enumerationList');
-        const item = document.createElement('div');
-        item.className = 'enumeration-item';
-        item.innerHTML = `
-            <input type="text" placeholder="${t('editor.enterValue')}" class="enum-value">
-            <button type="button" onclick="idsEditorModals.removeEnumValue(this)">✕</button>
-        `;
-        list.appendChild(item);
+        document.getElementById('enumerationList').insertAdjacentHTML('beforeend', this.getEnumItem());
     }
 
     /**
@@ -780,29 +754,17 @@ class IDSEditorModals {
      * Save facet data
      */
     saveFacet() {
-        let facetData = { type: this.currentFacetType };
+        const readers = {
+            entity: 'getEntityData',
+            property: 'getPropertyData',
+            attribute: 'getAttributeData',
+            classification: 'getClassificationData',
+            material: 'getMaterialData',
+            partOf: 'getPartOfData'
+        };
 
         try {
-            switch (this.currentFacetType) {
-                case 'entity':
-                    facetData = this.getEntityData();
-                    break;
-                case 'property':
-                    facetData = this.getPropertyData();
-                    break;
-                case 'attribute':
-                    facetData = this.getAttributeData();
-                    break;
-                case 'classification':
-                    facetData = this.getClassificationData();
-                    break;
-                case 'material':
-                    facetData = this.getMaterialData();
-                    break;
-                case 'partOf':
-                    facetData = this.getPartOfData();
-                    break;
-            }
+            const facetData = this[readers[this.currentFacetType]]();
 
             if (this.currentCallback) {
                 this.currentCallback(facetData);
@@ -814,25 +776,35 @@ class IDSEditorModals {
         }
     }
 
+    /** Adds the parts every facet shares: value, bSDD URI and cardinality, each only when set. */
+    completeFacet(facet, { value = null, uri = null } = {}) {
+        if (value) {
+            facet.value = value;
+        }
+        if (uri) {
+            facet.uri = uri;
+        }
+        const cardinality = this.getCurrentFacetCardinality();
+        if (cardinality) {
+            facet.cardinality = cardinality;
+        }
+        return facet;
+    }
+
     /**
      * Get entity data from form
      */
     getEntityData() {
-        const name = document.getElementById('entityName').value.trim();
+        const name = this.readField('entityName');
         if (!name) {
             throw new Error(t('editor.entityNameRequired'));
         }
 
-        const facet = {
-            type: 'entity',
-            name: { type: 'simpleValue', value: name }
-        };
-
-        const predefinedType = document.getElementById('entityPredefinedType').value.trim();
+        const facet = { type: 'entity', name };
+        const predefinedType = this.readField('entityPredefinedType');
         if (predefinedType) {
             facet.predefinedType = predefinedType;
         }
-
         return facet;
     }
 
@@ -840,154 +812,71 @@ class IDSEditorModals {
      * Get property data from form
      */
     getPropertyData() {
-        const propertySet = document.getElementById('propertySet').value.trim();
-        const baseName = document.getElementById('propertyBaseName').value.trim();
-
+        const propertySet = this.readField('propertySet');
+        const baseName = this.readField('propertyBaseName');
         if (!propertySet || !baseName) {
             throw new Error(t('editor.psetBaseNameRequired'));
         }
 
-        const restrictionType = document.querySelector('.restriction-type-btn.active')?.dataset.type || 'simpleValue';
-        const value = this.getRestrictionData(restrictionType);
-
-        const facet = {
-            type: 'property',
-            propertySet,
-            baseName,
-            value
-        };
-
         const dataType = document.getElementById('propertyDataType').value;
+        const facet = { type: 'property', propertySet, baseName };
         if (dataType) {
             facet.dataType = dataType;
         }
-
-        if (this._currentBsddPropertyUri) {
-            facet.uri = this._currentBsddPropertyUri;
-        }
-
-        // Add cardinality if in requirements section
-        const cardinality = this.getCurrentFacetCardinality();
-        if (cardinality) {
-            facet.cardinality = cardinality;
-        }
-
-        return facet;
+        return this.completeFacet(facet, {
+            value: this.getValue(window.getRestrictionBase(dataType)),
+            uri: this._currentBsddPropertyUri
+        });
     }
 
     /**
      * Get attribute data from form
      */
     getAttributeData() {
-        const name = document.getElementById('attributeName').value.trim();
+        const name = this.readField('attributeName');
         if (!name) {
             throw new Error(t('editor.attributeNameRequired'));
         }
-
-        const restrictionType = document.querySelector('.restriction-type-btn.active')?.dataset.type || 'simpleValue';
-        const value = this.getRestrictionData(restrictionType);
-
-        const facet = {
-            type: 'attribute',
-            name,
-            value
-        };
-
-        // Add cardinality if in requirements section
-        const cardinality = this.getCurrentFacetCardinality();
-        if (cardinality) {
-            facet.cardinality = cardinality;
-        }
-
-        return facet;
+        return this.completeFacet({ type: 'attribute', name }, { value: this.getValue() });
     }
 
     /**
      * Get classification data from form
      */
     getClassificationData() {
-        const system = document.getElementById('classificationSystem').value.trim();
-        const restrictionType = document.querySelector('.restriction-type-btn.active')?.dataset.type || 'simpleValue';
-        const value = this.getRestrictionData(restrictionType);
-
-        const facet = {
-            type: 'classification',
-            system,
-            value
-        };
-
-        if (this._currentBsddUri) {
-            facet.uri = this._currentBsddUri;
+        const system = this.readField('classificationSystem');
+        if (!system) {
+            throw new Error(t('editor.classSystemRequired'));
         }
-
-        // Add cardinality if in requirements section
-        const cardinality = this.getCurrentFacetCardinality();
-        if (cardinality) {
-            facet.cardinality = cardinality;
-        }
-
-        return facet;
+        return this.completeFacet({ type: 'classification', system }, { value: this.getValue(), uri: this._currentBsddUri });
     }
 
     /**
      * Get material data from form
      */
     getMaterialData() {
-        const restrictionType = document.querySelector('.restriction-type-btn.active')?.dataset.type || 'simpleValue';
-        const value = this.getRestrictionData(restrictionType);
-
-        const facet = {
-            type: 'material',
-            value
-        };
-
-        if (this._currentBsddMaterialUri) {
-            facet.uri = this._currentBsddMaterialUri;
-        }
-
-        // Add cardinality if in requirements section
-        const cardinality = this.getCurrentFacetCardinality();
-        if (cardinality) {
-            facet.cardinality = cardinality;
-        }
-
-        return facet;
+        return this.completeFacet({ type: 'material' }, { value: this.getValue(), uri: this._currentBsddMaterialUri });
     }
 
     /**
      * Get partOf data from form
      */
     getPartOfData() {
-        const entity = document.getElementById('partOfEntity').value.trim();
-        if (!entity) {
+        const name = this.readField('partOfEntity');
+        if (!name) {
             throw new Error(t('editor.parentEntityRequired'));
         }
 
-        const facet = {
-            type: 'partOf',
-            entity: {
-                type: 'entity',
-                name: { type: 'simpleValue', value: entity }
-            }
-        };
-
-        const predefinedType = document.getElementById('partOfPredefinedType').value.trim();
+        const facet = { type: 'partOf', entity: { type: 'entity', name } };
+        const predefinedType = this.readField('partOfPredefinedType');
         if (predefinedType) {
-            facet.entity.predefinedType = { type: 'simpleValue', value: predefinedType };
+            facet.entity.predefinedType = predefinedType;
         }
-
         const relation = document.getElementById('partOfRelation').value;
         if (relation) {
             facet.relation = relation;
         }
-
-        // Add cardinality if in requirements section
-        const cardinality = this.getCurrentFacetCardinality();
-        if (cardinality) {
-            facet.cardinality = cardinality;
-        }
-
-        return facet;
+        return this.completeFacet(facet);
     }
 
     /**
@@ -1002,36 +891,64 @@ class IDSEditorModals {
     }
 
     /**
-     * Get restriction data based on type
+     * Value of the form; null means "any value". An untouched value is returned as it came.
+     * @param {string} [requiredBase] - xs:base the data type prescribes for restrictions
      */
-    getRestrictionData(typeKey) {
-        if (typeKey === 'simpleValue') {
-            const value = document.getElementById('restrictionValue')?.value.trim() || '';
-            return { type: 'simpleValue', value };
-        } else if (typeKey === 'pattern') {
-            const value = document.getElementById('restrictionPattern')?.value.trim() || '';
-            return { type: 'pattern', value };
-        } else if (typeKey === 'enumeration') {
-            const values = Array.from(document.querySelectorAll('.enum-value'))
-                .map(input => input.value.trim())
-                .filter(v => v);
-            return { type: 'enumeration', values };
-        } else if (typeKey === 'bounds') {
-            const minInclusive = document.getElementById('boundsMinInclusive')?.value;
-            const maxInclusive = document.getElementById('boundsMaxInclusive')?.value;
-            const base = document.getElementById('boundsBase')?.value || 'xs:decimal';
-
-            const bounds = { type: 'bounds', base };
-            if (minInclusive) {
-                bounds.minInclusive = minInclusive;
-            }
-            if (maxInclusive) {
-                bounds.maxInclusive = maxInclusive;
-            }
-            return bounds;
+    getValue(requiredBase = '') {
+        const { original, kind, current, snapshot } = this._value;
+        const data = this.getRestrictionData(current);
+        const untouched = current === kind && JSON.stringify(data) === snapshot;
+        const base = requiredBase || original?.base;
+        if (original && untouched && (!requiredBase || !this.restrictionFacets(original) || original.base === requiredBase)) {
+            return original;
+        }
+        if (!data || data.type === 'simpleValue') {
+            return data;
         }
 
-        return { type: 'simpleValue', value: '' };
+        const facets = this.restrictionFacets(data);
+        for (const facet of facets) {
+            const known = (this.restrictionFacets(original) || []).find(item => item.type === facet.type && item.value === facet.value);
+            if (known?.annotation) {
+                facet.annotation = known.annotation;
+            }
+        }
+        const defaultBase = data.type === 'bounds' ? 'xs:double' : 'xs:string';
+        return {
+            ...data,
+            base: base || defaultBase,
+            facets,
+            ...(original?.annotation ? { annotation: original.annotation } : {})
+        };
+    }
+
+    /**
+     * Get restriction data based on type; null when nothing is filled in
+     */
+    getRestrictionData(kind) {
+        if (kind === 'simpleValue') {
+            const value = document.getElementById('restrictionValue').value.trim();
+            return value ? { type: 'simpleValue', value } : null;
+        }
+        if (kind === 'pattern') {
+            const value = document.getElementById('restrictionPattern').value.trim();
+            return value ? { type: 'pattern', value } : null;
+        }
+        if (kind === 'enumeration') {
+            const values = Array.from(document.querySelectorAll('.enum-value'), input => input.value.trim()).filter(Boolean);
+            return values.length ? { type: 'enumeration', values } : null;
+        }
+        if (kind === 'bounds') {
+            const bounds = { type: 'bounds' };
+            for (const side of ['Min', 'Max']) {
+                const value = document.getElementById(`bounds${side}`).value;
+                if (value !== '') {
+                    bounds[side.toLowerCase() + document.getElementById(`bounds${side}Type`).value] = value;
+                }
+            }
+            return Object.keys(bounds).length > 1 ? bounds : null;
+        }
+        return this._value.original;
     }
 
     /**
@@ -1242,7 +1159,9 @@ class IDSEditorModals {
     async _initDictionaryFilter(containerId, hiddenInputId, getDefault = null) {
         const container = document.getElementById(containerId);
         const hiddenInput = document.getElementById(hiddenInputId);
-        if (!container || !hiddenInput) return;
+        if (!container || !hiddenInput) {
+            return;
+        }
 
         if (!this._dictionaryCache) {
             try {
@@ -1278,12 +1197,16 @@ class IDSEditorModals {
             onSelect: (item) => {
                 hiddenInput.value = item.uri;
                 const si = document.getElementById(hiddenInputId + '_search');
-                if (si) si.classList.add('bsdd-filter-active');
+                if (si) {
+                    si.classList.add('bsdd-filter-active');
+                }
             }
         });
 
         const searchInput = document.getElementById(hiddenInputId + '_search');
-        if (!searchInput) return;
+        if (!searchInput) {
+            return;
+        }
 
         const setActive = (active) => {
             searchInput.classList.toggle('bsdd-filter-active', active);
@@ -1292,9 +1215,13 @@ class IDSEditorModals {
         // Auto-resolve typed text against the cached dictionary list.
         // Why: the click-only onSelect path loses the filter when users type and Tab/Enter away.
         const resolveFromText = () => {
-            if (hiddenInput.value) return;
+            if (hiddenInput.value) {
+                return;
+            }
             const text = searchInput.value.trim();
-            if (!text) return;
+            if (!text) {
+                return;
+            }
             const lower = text.toLowerCase();
             const match = dictionaries.find(d =>
                 dictDisplay(d).toLowerCase() === lower ||
@@ -1357,7 +1284,9 @@ class IDSEditorModals {
             'IFC2X3': '2.3'
         };
         const target = versionMap[v];
-        if (!target) return null;
+        if (!target) {
+            return null;
+        }
         return dictionaries.find(d => d.name === 'IFC' && d.version === target) || null;
     }
 }

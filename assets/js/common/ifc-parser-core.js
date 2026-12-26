@@ -47,20 +47,21 @@
     }
 
     function decodeIFCString(str) {
-        if (!str) return str;
-        str = str.replace(/\\S\\(.)/g, (m, char) => String.fromCharCode(char.charCodeAt(0) + 128));
-        str = str.replace(/\\X\\([0-9A-F]{2})/gi, (m, hex) => String.fromCharCode(parseInt(hex, 16)));
-        str = str.replace(/\\X2\\([0-9A-F]+)\\X0\\/gi, (m, hex) => {
-            let result = '';
-            for (let i = 0; i < hex.length; i += 4) result += String.fromCharCode(parseInt(hex.substr(i, 4), 16));
-            return result;
-        });
-        str = str.replace(/\\X4\\([0-9A-F]+)\\X0\\/gi, (m, hex) => {
-            let result = '';
-            for (let i = 0; i < hex.length; i += 8) result += String.fromCodePoint(parseInt(hex.substr(i, 8), 16));
-            return result;
-        });
-        return str;
+        if (!str || !str.includes('\\')) return str;
+        const units = (hex, size, toText) => {
+            let out = '';
+            for (let i = 0; i < hex.length; i += size) out += toText(parseInt(hex.slice(i, i + size), 16));
+            return out;
+        };
+        // Single pass: `\\` is one backslash, so what follows it must not be read as a directive.
+        return str.replace(/\\\\|\\S\\([\s\S])|\\[Xx]\\([0-9A-Fa-f]{2})|\\[Xx]2\\([0-9A-Fa-f]+)\\[Xx]0\\|\\[Xx]4\\([0-9A-Fa-f]+)\\[Xx]0\\/g,
+            (match, shifted, byte, utf16, utf32) => {
+                if (shifted !== undefined) return String.fromCharCode(shifted.charCodeAt(0) + 128);
+                if (byte !== undefined) return String.fromCharCode(parseInt(byte, 16));
+                if (utf16 !== undefined) return units(utf16, 4, code => String.fromCharCode(code));
+                if (utf32 !== undefined) return units(utf32, 8, code => code <= 0x10ffff ? String.fromCodePoint(code) : '\uFFFD');
+                return '\\';
+            });
     }
 
     // Shodné s splitParams v assets/js/3d/ifc-engine/parser/step-parser.js (ES modul,
@@ -153,7 +154,7 @@
             const unit = explicitUnitId
                 ? units.byId.get(explicitUnitId)
                 : units.byType.get(unitTypeForDataType(dataType));
-            if (unit) value = rawValue * unit.scale + unit.offset;
+            value = toDefaultUnit(rawValue, unit);
         }
         return {
             value,
@@ -169,18 +170,24 @@
         return splitParams(trimmed.slice(1, -1)).map(value => parseTypedValue(value, units, explicitUnitId));
     }
 
+    // The unit enumerations (IfcUnitEnum, IfcDerivedUnitEnum) are named after the measures;
+    // these are the only measures that share or rename a unit.
+    const UNIT_EXCEPTIONS = {
+        POSITIVELENGTH: 'LENGTHUNIT',
+        NONNEGATIVELENGTH: 'LENGTHUNIT',
+        POSITIVEPLANEANGLE: 'PLANEANGLEUNIT',
+        THERMALCONDUCTIVITY: 'THERMALCONDUCTANCEUNIT',
+        SECTIONALAREAINTEGRAL: 'SECTIONAREAINTEGRALUNIT'
+    };
+
     function unitTypeForDataType(dataType) {
-        const type = String(dataType || '').toUpperCase();
-        if (!type) return null;
-        if (type.includes('AREA') && type.endsWith('MEASURE')) return 'AREAUNIT';
-        if (type.includes('VOLUME') && type.endsWith('MEASURE')) return 'VOLUMEUNIT';
-        if ((type.includes('LENGTH') || type === 'IFCDISTANCEMEASURE') && type.endsWith('MEASURE')) return 'LENGTHUNIT';
-        if (type.includes('MASS') && type.endsWith('MEASURE')) return 'MASSUNIT';
-        if ((type.includes('TIME') || type.includes('DURATION')) && type.endsWith('MEASURE')) return 'TIMEUNIT';
-        if (type.includes('PLANEANGLE') && type.endsWith('MEASURE')) return 'PLANEANGLEUNIT';
-        if (type.includes('TEMPERATURE') && type.endsWith('MEASURE')) return 'THERMODYNAMICTEMPERATUREUNIT';
-        if (type.includes('PRESSURE') && type.endsWith('MEASURE')) return 'PRESSUREUNIT';
-        return null;
+        const measure = String(dataType || '').toUpperCase().match(/^IFC(\w+)MEASURE$/)?.[1];
+        return measure ? UNIT_EXCEPTIONS[measure] || `${measure}UNIT` : null;
+    }
+
+    /** Value in the IDS default (SI) unit; `unit` is {scale, offset} or undefined. */
+    function toDefaultUnit(value, unit) {
+        return unit ? value * unit.scale + unit.offset : value;
     }
 
     // Rozdělení DATA sekce na záznamy — stejná sémantika jako parseStepText v
@@ -279,6 +286,11 @@
         return map;
     }
 
+    // 1e-3 ** 2 is 0.0000010000000000000002; decimal factors are exact in 15 digits.
+    function cleanFactor(factor) {
+        return Number(factor.toPrecision(15));
+    }
+
     function buildUnits(entityMap) {
         const byId = new Map();
         const resolving = new Set();
@@ -293,10 +305,16 @@
             if (entity?.type === 'IFCSIUNIT') {
                 const parts = splitParams(entity.params);
                 const unitType = unwrapEnum(parts[1]);
-                const prefix = unwrapEnum(parts[2]);
-                const base = PREFIX_FACTORS[prefix] || 1;
-                const exponent = unitType === 'AREAUNIT' ? 2 : (unitType === 'VOLUMEUNIT' ? 3 : 1);
-                unit = { unitType, scale: Math.pow(base, exponent), offset: 0 };
+                const siName = unwrapEnum(parts[3]) || '';
+                const prefix = PREFIX_FACTORS[unwrapEnum(parts[2])] || 1;
+                const exponent = siName.startsWith('SQUARE_') ? 2 : (siName.startsWith('CUBIC_') ? 3 : 1);
+                // The IDS default unit of mass is the kilogram, the SI name in IFC is GRAM.
+                const base = siName === 'GRAM' ? 1e-3 : 1;
+                unit = {
+                    unitType,
+                    scale: cleanFactor(Math.pow(prefix, exponent) * base),
+                    offset: siName === 'DEGREE_CELSIUS' ? 273.15 : 0
+                };
             } else if (entity?.type === 'IFCCONVERSIONBASEDUNIT' || entity?.type === 'IFCCONVERSIONBASEDUNITWITHOFFSET') {
                 const parts = splitParams(entity.params);
                 const unitType = unwrapEnum(parts[1]);
@@ -305,8 +323,9 @@
                 const factorValue = parseTypedValue(factorParts[0]);
                 const baseUnit = resolve(referenceId(factorParts[1]));
                 const scale = Number(factorValue.value) * (baseUnit?.scale || 1);
-                const rawOffset = entity.type === 'IFCCONVERSIONBASEDUNITWITHOFFSET' ? Number(parts[4]) : 0;
-                unit = { unitType, scale, offset: Number.isFinite(rawOffset) ? rawOffset * scale : 0 };
+                // IfcConversionBasedUnitWithOffset: unit = base / factor + offset.
+                const ownOffset = entity.type === 'IFCCONVERSIONBASEDUNITWITHOFFSET' ? Number(parts[4]) || 0 : 0;
+                unit = { unitType, scale, offset: (baseUnit?.offset || 0) - ownOffset * scale };
             } else if (entity?.type === 'IFCDERIVEDUNIT') {
                 const parts = splitParams(entity.params);
                 let scale = 1;
@@ -317,7 +336,7 @@
                     const exponent = Number(elementParts[1]);
                     if (baseUnit && Number.isFinite(exponent)) scale *= Math.pow(baseUnit.scale, exponent);
                 }
-                unit = { unitType: unwrapEnum(parts[1]), scale, offset: 0 };
+                unit = { unitType: unwrapEnum(parts[1]), scale: cleanFactor(scale), offset: 0 };
             }
             resolving.delete(id);
             if (unit) byId.set(id, unit);
@@ -355,6 +374,7 @@
         let values = [];
         let supported = true;
         let explicitUnitId = null;
+        let bounds = null;
 
         switch (propEntity.type) {
             case 'IFCPROPERTYSINGLEVALUE':
@@ -362,16 +382,20 @@
                 values = [parseTypedValue(parts[2], units, explicitUnitId)];
                 break;
             case 'IFCPROPERTYENUMERATEDVALUE':
-                values = parseTypedList(parts[2], units, null);
+                explicitUnitId = referenceId(splitParams(entityMap.get(referenceId(parts[3]))?.params)[2]);
+                values = parseTypedList(parts[2], units, explicitUnitId);
                 break;
             case 'IFCPROPERTYLISTVALUE':
                 values = parseTypedList(parts[2], units, referenceId(parts[3]));
                 break;
             case 'IFCPROPERTYBOUNDEDVALUE':
                 explicitUnitId = referenceId(parts[4]);
-                values = [parts[2], parts[3], parts[5]]
-                    .filter(value => value && value !== '$')
-                    .map(value => parseTypedValue(value, units, explicitUnitId));
+                bounds = {
+                    upper: parseTypedValue(parts[2], units, explicitUnitId),
+                    lower: parseTypedValue(parts[3], units, explicitUnitId),
+                    setPoint: parseTypedValue(parts[5], units, explicitUnitId)
+                };
+                values = [bounds.upper, bounds.lower, bounds.setPoint].filter(item => item.kind !== 'null');
                 break;
             case 'IFCPROPERTYTABLEVALUE':
                 values = parseTypedList(parts[2], units, referenceId(parts[5]))
@@ -390,6 +414,7 @@
             values,
             dataType: values.find(value => value?.dataType)?.dataType || null,
             propertyType: propEntity.type,
+            bounds,
             supported
         };
     }
@@ -667,10 +692,33 @@
             const materialId = referenceId(parts[5]);
             const values = materialValues(materialId, entityMap, new Set());
             for (const objectId of referenceIds(parts[4])) {
-                direct.set(objectId, { present: Boolean(materialId), values });
+                const known = direct.get(objectId);
+                direct.set(objectId, {
+                    present: Boolean(materialId) || Boolean(known?.present),
+                    values: Array.from(new Set((known?.values || []).concat(values)))
+                });
             }
         }
         return direct;
+    }
+
+    // Properties of materials and profiles hang on their own entity, not on a relation:
+    // IFC4 (Name, Description, Properties, Material), IFC2X3 (Material, Properties, Description, Name).
+    function buildResourceProperties(entityMap, units) {
+        const byResource = new Map();
+        for (const entity of entityMap.values()) {
+            const isExtended = entity.type === 'IFCEXTENDEDMATERIALPROPERTIES';
+            if (!isExtended && entity.type !== 'IFCMATERIALPROPERTIES' && entity.type !== 'IFCPROFILEPROPERTIES') continue;
+            const parts = splitParams(entity.params);
+            const [name, properties, resource] = isExtended ? [parts[3], parts[1], parts[0]] : [parts[0], parts[2], parts[3]];
+            const resourceId = referenceId(resource);
+            if (!resourceId || !String(properties || '').startsWith('(')) continue;
+            const definition = parsePropertySetDefinition(
+                { id: entity.id, type: 'IFCPROPERTYSET', params: `$,$,${name},$,${properties}` }, entityMap, units);
+            if (!byResource.has(resourceId)) byResource.set(resourceId, []);
+            byResource.get(resourceId).push(definition);
+        }
+        return byResource;
     }
 
     function mergeClassifications(own, inherited) {
@@ -732,6 +780,8 @@
         const relationIndex = buildRelations(entityMap);
         const classificationIndex = buildClassificationIndex(entityMap);
         const materialIndex = buildMaterialIndex(entityMap);
+        const resourceDefinitions = buildResourceProperties(entityMap, units);
+        const unitFactors = Object.fromEntries(units.byType);
 
         function definitionsForObject(id) {
             return global.PropertySetIndex.getPropertySetIds(propertySetIndex, id)
@@ -776,7 +826,8 @@
             if (!entity.type.startsWith('IFC')) continue;
 
             const typeId = typeByObject.get(id) || null;
-            const ownDefinitions = definitionsForObject(id).concat(embeddedDefinitionsForObject(id));
+            const ownDefinitions = definitionsForObject(id)
+                .concat(embeddedDefinitionsForObject(id), resourceDefinitions.get(id) || []);
             const merged = mergeDefinitions(definitionsForType(typeId), ownDefinitions);
             const propertySets = {};
             for (const detail of merged.details) {
@@ -803,6 +854,7 @@
                 propertySets,
                 properties: merged.details,
                 predefinedPropertySets: merged.predefined,
+                unitFactors,
                 relations: relationAncestors(id, relationIndex, entityMap),
                 classifications: mergeClassifications(ownClassifications, typeClassifications),
                 materials: material.values,
@@ -825,6 +877,8 @@
         _parseProperty: parseProperty,
         _parseRelDefines: parseRelDefines,
         _parseTypedValue: parseTypedValue,
+        _unitTypeForDataType: unitTypeForDataType,
+        _toDefaultUnit: toDefaultUnit,
         _collectStatements: collectStatements,
         _buildEntityMap: buildEntityMap
     };

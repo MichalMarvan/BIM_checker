@@ -4140,7 +4140,10 @@ export class ViewerCore {
       projection: this._camera.isOrthographicCamera ? 'orthographic' : 'perspective',
     };
     if (this._camera.isPerspectiveCamera) state.fov = this._camera.fov;
-    if (this._camera.isOrthographicCamera) state.zoom = this._camera.zoom;
+    if (this._camera.isOrthographicCamera) {
+      state.zoom = this._camera.zoom;
+      state.viewHeight = (this._camera.top - this._camera.bottom) / this._camera.zoom;
+    }
     return state;
   }
 
@@ -4154,7 +4157,9 @@ export class ViewerCore {
     if (Array.isArray(state.position)) this._camera.position.set(...state.position);
     if (Array.isArray(state.up)) this._camera.up.set(...state.up);
     if (Array.isArray(state.target)) this._controls.target.set(...state.target);
-    if (this._camera.isOrthographicCamera && typeof state.zoom === 'number') {
+    if (this._camera.isOrthographicCamera && state.viewHeight > 0) {
+      this._camera.zoom = (this._camera.top - this._camera.bottom) / state.viewHeight;
+    } else if (this._camera.isOrthographicCamera && typeof state.zoom === 'number') {
       this._camera.zoom = state.zoom;
     }
     this._camera.updateProjectionMatrix();

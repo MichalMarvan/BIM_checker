@@ -69,9 +69,7 @@ export default [
                 IDSAutoFix: 'readonly',
                 IDSAutoFixModal: 'readonly',
                 // Phase 2: IFC viewer editing correctness
-                IfcPsetUtils: 'readonly',
-                parseIFCStructure: 'readonly',
-                classifyModification: 'readonly',
+                IfcExport: 'readonly',
                 applyModificationsToIFC: 'readonly',
                 // Phase 5: in-app bug report
                 BugReport: 'readonly',

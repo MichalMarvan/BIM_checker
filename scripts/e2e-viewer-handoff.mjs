@@ -143,17 +143,18 @@ try {
         window.ViewerState.filteredData = rows;
         window.ViewerState.selectedEntities = new Set(rows.map(row => window.viewerEntityKey(row)));
         window.updateView3dSelectionButton();
+        // The status line may be cleared before the viewer is checked, so record what it said.
+        const status = document.getElementById('view3dStatus');
+        window.__view3dFeedback = '';
+        new MutationObserver(() => {
+            window.__view3dFeedback = status.textContent || window.__view3dFeedback;
+        }).observe(status, { childList: true, characterData: true, subtree: true });
         document.getElementById('view3dSelectionBtn').click();
     }, { name: fileName, fileId: ids.second, guids: targetGuids });
     await viewer.waitForFunction(() => window.__engine?.getSelectedEntities?.().length === 2, { timeout: 15000 });
-    // Read the text inside the wait: the status line can be cleared again between
-    // a separate wait and a later read on a slow runner.
-    const liveTextHandle = await source.waitForFunction(
-        () => document.getElementById('view3dStatus')?.textContent || false,
-        { timeout: 5000 }
-    );
-    const liveText = await liveTextHandle.jsonValue();
-    check(Boolean(liveText),'Live BroadcastChannel handoff did not return feedback to the IFC table');
+    const liveText = await source.waitForFunction(() => window.__view3dFeedback, { timeout: 15000 })
+        .then(handle => handle.jsonValue(), () => '');
+    check(Boolean(liveText), 'Live BroadcastChannel handoff did not return feedback to the IFC table');
 
     const validationResult = await source.evaluate(async ({ name, fileId, guids }) => {
         const payload = window.ViewerLink.buildValidationPayload({

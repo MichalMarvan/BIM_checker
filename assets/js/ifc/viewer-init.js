@@ -368,6 +368,13 @@ function saveCell(input, cell, entityKey, psetName, propName) {
         return;
     }
 
+    const previousValue = entity.propertySets[psetName]?.[propName] ?? '';
+    if (newValue === String(previousValue).trim()) {
+        cell.textContent = newValue || '-';
+        state.editingCell = null;
+        return;
+    }
+
     if (!state.modifications[entityKey]) {
         state.modifications[entityKey] = {};
     }
@@ -996,347 +1003,41 @@ async function exportModifiedIFC(fileInfo) {
 }
 
 /**
- * Parse IFC content into entity lookup maps for use by applyModificationsToIFC.
- * @param {string} ifcContent - Raw IFC file content
- * @returns {{ lines: string[], entityMap: Map, propertySetMap: Map, propertySingleValueMap: Map,
- *             relDefinesMap: Map, guidToEntityId: Map, maxEntityId: number }}
+ * Writes the edits of one loaded file into its IFC text.
+ * @returns {string|null} new file content, or null when it could not be written
  */
-function parseIFCStructure(ifcContent) {
-    const lines = ifcContent.split('\n');
-    const entityMap = new Map();
-    const propertySetMap = new Map();
-    const propertySingleValueMap = new Map();
-    const relDefinesMap = new Map();
-    let maxEntityId = 0;
-
-    lines.forEach((originalLine, lineIndex) => {
-        const line = originalLine.trim();
-        if (!line || !line.startsWith('#')) {
-            return;
-        }
-
-        const match = line.match(/^#(\d+)\s*=\s*([A-Z0-9_]+)\((.*)\);?\s*$/i);
-        if (!match) {
-            return;
-        }
-
-        const [, id, entityType, params] = match;
-        const numId = parseInt(id);
-        if (numId > maxEntityId) {
-            maxEntityId = numId;
-        }
-
-        entityMap.set(id, { lineIndex, type: entityType, params, line: originalLine });
-
-        if (entityType === 'IFCPROPERTYSET' || entityType === 'IFCELEMENTQUANTITY') {
-            propertySetMap.set(id, { lineIndex, params, line: originalLine, type: entityType });
-        } else if (entityType === 'IFCPROPERTYSINGLEVALUE' || entityType.startsWith('IFCQUANTITY')) {
-            propertySingleValueMap.set(id, { lineIndex, params, line: originalLine, type: entityType });
-        } else if (entityType === 'IFCRELDEFINESBYPROPERTIES') {
-            relDefinesMap.set(id, { lineIndex, params, line: originalLine });
-        }
-    });
-
-    const guidToEntityId = new Map();
-    entityMap.forEach((entity, id) => {
-        if (entity.type.startsWith('IFC') && !entity.type.includes('REL') && !entity.type.includes('PROPERTY')) {
-            const guidMatch = entity.params.match(/'([^']+)'/);
-            if (guidMatch) {
-                guidToEntityId.set(guidMatch[1], id);
-            }
-        }
-    });
-
-    return { lines, entityMap, propertySetMap, propertySingleValueMap, relDefinesMap, guidToEntityId, maxEntityId };
-}
-
-/**
- * Classify a single modification record into one of three cases:
- *   'edit'        — element has pset and property  → in-place value update
- *   'add-prop'    — element has pset, no property  → add new property to existing pset
- *   'create-pset' — element has no pset by name    → create isolated pset
- * @param {string} guid
- * @param {string} psetName
- * @param {string} propName
- * @param {{ guidToEntityId: Map, relDefinesMap: Map, propertySetMap: Map, propertySingleValueMap: Map }} parsed
- * @returns {{ case: string, propEntity?: object, psetEntity?: object, entityType?: string, propId?: string }}
- */
-function classifyModification(guid, psetName, propName, parsed) {
-    const entityId = parsed.guidToEntityId.get(guid);
-    if (!entityId) return { case: 'create-pset' };
-
-    const pset = IfcPsetUtils.findPsetOnElement(entityId, psetName, parsed.relDefinesMap, parsed.propertySetMap);
-    if (!pset) return { case: 'create-pset' };
-
-    const propIds = IfcPsetUtils.parsePsetHasProperties(pset.params);
-    for (const propIdRef of propIds) {
-        const propId = propIdRef.replace(/^#/, '');
-        const prop = parsed.propertySingleValueMap.get(propId);
-        if (!prop) continue;
-        if (IfcPsetUtils.parsePropertyName(prop.line) === propName) {
-            return { case: 'edit', propEntity: prop, propId, psetEntity: pset, entityType: pset.type };
-        }
-    }
-    return { case: 'add-prop', psetEntity: pset, entityType: pset.type };
-}
-
-/**
- * Case B handler: append a new property entity and extend the existing pset's HasProperties tuple.
- * Mutates parsed.maxEntityId, the in-memory pset entry, and the modifiedLines array.
- * @param {string[]} modifiedLines
- * @param {{ maxEntityId: number, propertySetMap: Map, propertySingleValueMap: Map }} parsed
- * @param {{ psetEntity: object, entityType: string }} classification
- * @param {string} propName
- * @param {string} newValue
- * @returns {{ newEntityLine: string, newPropId: number }}
- */
-function addPropertyToExistingPset(modifiedLines, parsed, classification, propName, newValue) {
-    parsed.maxEntityId++;
-    const newPropId = parsed.maxEntityId;
-
-    const propLine = classification.entityType === 'IFCELEMENTQUANTITY'
-        ? createQuantity(newPropId, propName, newValue)
-        : createPropertySingleValue(newPropId, propName, newValue);
-
-    const psetEntity = classification.psetEntity;
-    const updatedPsetLine = IfcPsetUtils.addPropertyIdToPset(psetEntity.line, newPropId);
-    modifiedLines[psetEntity.lineIndex] = updatedPsetLine;
-
-    // Update in-memory pset entry so subsequent classifications on same pset see the new prop.
-    // Must update both the local psetEntity (spread copy from findPsetOnElement) AND the
-    // original entry in propertySetMap (so the next findPsetOnElement call gets updated params).
-    psetEntity.line = updatedPsetLine;
-    const newParamsMatch = updatedPsetLine.match(/^#\d+\s*=\s*[A-Z0-9_]+\((.*)\);?\s*$/i);
-    if (newParamsMatch) psetEntity.params = newParamsMatch[1];
-    const originalPsetEntry = parsed.propertySetMap.get(psetEntity.id);
-    if (originalPsetEntry) {
-        originalPsetEntry.line = updatedPsetLine;
-        if (newParamsMatch) originalPsetEntry.params = newParamsMatch[1];
-    }
-
-    // Register new property in propertySingleValueMap so classify finds it on next iteration
-    parsed.propertySingleValueMap.set(String(newPropId), {
-        lineIndex: -1,
-        params: '',
-        line: propLine,
-        type: classification.entityType === 'IFCELEMENTQUANTITY' ? 'IFCQUANTITYLENGTH' : 'IFCPROPERTYSINGLEVALUE'
-    });
-
-    return { newEntityLine: propLine, newPropId };
-}
-
 function applyModificationsToIFC(ifcContent, modifications, fileName, fileId = null) {
-    const state = window.ViewerState;
-    const parsed = parseIFCStructure(ifcContent);
-    const modifiedLines = [...parsed.lines];
-    let { maxEntityId } = parsed;
+    const inFile = item => fileId !== null && fileId !== undefined
+        ? String(item.fileId) === String(fileId)
+        : item.fileName === fileName;
+    const itemsByKey = new Map();
+    for (const item of window.ViewerState.allData) {
+        if (!inFile(item)) continue;
+        // Legacy modifications were keyed by GUID only; the exact entity key wins.
+        if (!itemsByKey.has(item.guid)) itemsByKey.set(item.guid, item);
+        if (typeof window.viewerEntityKey === 'function') itemsByKey.set(window.viewerEntityKey(item), item);
+    }
 
-    let modificationCount = 0;
-    let createdCount = 0;
-    const newEntities = [];
-
-    for (const [entityKey, psetModifications] of Object.entries(modifications)) {
-        const entity = Array.from(state.allData).find(item => {
-            const sameFile = fileId !== null && fileId !== undefined
-                ? String(item.fileId) === String(fileId)
-                : item.fileName === fileName;
-            const itemKey = typeof window.viewerEntityKey === 'function'
-                ? window.viewerEntityKey(item)
-                : item.guid;
-            return sameFile && itemKey === entityKey;
-        }) || Array.from(state.allData).find(item => {
-            // Legacy modifications were keyed by GUID only.
-            const sameFile = fileId !== null && fileId !== undefined
-                ? String(item.fileId) === String(fileId)
-                : item.fileName === fileName;
-            return sameFile && item.guid === entityKey;
+    const edits = Object.entries(modifications)
+        .filter(([key]) => itemsByKey.has(key))
+        .map(([key, changes]) => {
+            const item = itemsByKey.get(key);
+            return { guid: item.guid, ifcId: item.ifcId, changes };
         });
-        if (!entity) {
-            continue;
-        }
 
-        const guid = entity.guid;
-
-        const entityId = parsed.guidToEntityId.get(guid);
-        if (!entityId) {
-            continue;
-        }
-
-        for (const [psetName, propModifications] of Object.entries(psetModifications)) {
-            if (psetName === 'renamedPsets' || psetName === 'renamedProperties') {
-                continue;
-            }
-
-            const newProperties = {};
-
-            for (const [propName, newValue] of Object.entries(propModifications)) {
-                const classification = classifyModification(guid, psetName, propName, parsed);
-
-                if (classification.case === 'edit') {
-                    const propInfo = classification.propEntity;
-                    const newLine = updatePropertyValue(propInfo.line, newValue);
-                    if (newLine !== propInfo.line) {
-                        modifiedLines[propInfo.lineIndex] = newLine;
-                        propInfo.line = newLine;
-                    }
-                    modificationCount++;
-                } else if (classification.case === 'add-prop') {
-                    const { newEntityLine } = addPropertyToExistingPset(modifiedLines, parsed, classification, propName, newValue);
-                    newEntities.push(newEntityLine);
-                    modificationCount++;
-                } else {
-                    // case 'create-pset' — accumulate for batched isolated pset creation below
-                    newProperties[propName] = newValue;
-                }
-            }
-
-            if (Object.keys(newProperties).length > 0) {
-                const propertyIds = [];
-                for (const [propName, value] of Object.entries(newProperties)) {
-                    maxEntityId++;
-                    const propLine = createPropertySingleValue(maxEntityId, propName, value);
-                    newEntities.push(propLine);
-                    propertyIds.push(maxEntityId);
-                }
-
-                maxEntityId++;
-                const psetId = maxEntityId;
-                const psetGuid = generateGUID();
-                const psetLine = createPropertySet(psetId, psetGuid, psetName, propertyIds);
-                newEntities.push(psetLine);
-
-                maxEntityId++;
-                const relGuid = generateGUID();
-                const relLine = createRelDefinesByProperties(maxEntityId, relGuid, [entityId], psetId);
-                newEntities.push(relLine);
-
-                createdCount += Object.keys(newProperties).length;
-            }
-        }
+    let result;
+    try {
+        result = window.IfcExport.applyChanges(ifcContent, edits);
+    } catch (error) {
+        if (error.message !== 'ENDSEC') throw error;
+        ErrorHandler.error(i18n.t('viewer.endSecNotFound'));
+        return null;
     }
-
-    if (newEntities.length > 0) {
-        let endsecIndex = -1;
-        for (let i = modifiedLines.length - 1; i >= 0; i--) {
-            if (modifiedLines[i].trim() === 'ENDSEC;') {
-                endsecIndex = i;
-                break;
-            }
-        }
-
-        if (endsecIndex !== -1) {
-            modifiedLines.splice(endsecIndex, 0, ...newEntities);
-        } else {
-            ErrorHandler.error(i18n.t('viewer.endSecNotFound'));
-            return null;
-        }
+    if (result.skipped.length > 0) {
+        const places = result.skipped.slice(0, 5).map(s => [s.pset, s.property].filter(Boolean).join('.') || s.guid);
+        ErrorHandler.warning(`${i18n.t('viewer.exportSkipped')} ${result.skipped.length} (${places.join(', ')}${result.skipped.length > 5 ? ', …' : ''})`);
     }
-
-    return modifiedLines.join('\n');
-}
-
-function updatePropertyInIFC(lines, entityMap, propertySetMap, propertySingleValueMap, psetName, propName, newValue) {
-    let updatedCount = 0;
-
-    for (const [psetId, psetInfo] of propertySetMap) {
-        if (!psetInfo.params) {
-            continue;
-        }
-
-        const quotedStrings = [];
-        const regex = /'([^']*(?:\\'[^']*)*)'/g;
-        regex.lastIndex = 0;
-        let match;
-        while ((match = regex.exec(psetInfo.params)) !== null) {
-            quotedStrings.push(match[1]);
-        }
-
-        const foundPsetName = quotedStrings.length > 1 ? quotedStrings[1] : null;
-        if (foundPsetName !== psetName) {
-            continue;
-        }
-
-        const propIdsMatch = psetInfo.params.match(/\(([#\d,\s]+)\)[^)]*$/);
-        if (!propIdsMatch) {
-            continue;
-        }
-
-        const propIds = propIdsMatch[1].match(/#\d+/g);
-        if (!propIds) {
-            continue;
-        }
-
-        for (const propIdRef of propIds) {
-            const propId = propIdRef.substring(1);
-            const propInfo = propertySingleValueMap.get(propId);
-            if (!propInfo) {
-                continue;
-            }
-
-            const propNameMatch = propInfo.params.match(/'([^']*)'/);
-            if (!propNameMatch) {
-                continue;
-            }
-
-            const currentPropName = propNameMatch[1];
-            if (currentPropName !== propName) {
-                continue;
-            }
-
-            const oldLine = propInfo.line;
-            const newLine = updatePropertyValue(oldLine, newValue);
-
-            if (newLine !== oldLine) {
-                lines[propInfo.lineIndex] = newLine;
-                updatedCount++;
-            }
-        }
-    }
-
-    return updatedCount > 0;
-}
-
-function updatePropertyValue(line, newValue) {
-    const stringValuePattern = /(IFC(?:LABEL|TEXT|IDENTIFIER|DESCRIPTIVEMEASURE))\s*\(\s*'([^']*)'\s*\)/;
-    let match = line.match(stringValuePattern);
-
-    if (match) {
-        const [fullMatch, ifcType] = match;
-        const encodedValue = encodeIFCString(newValue);
-        const newMatch = `${ifcType}('${encodedValue}')`;
-        return line.replace(fullMatch, newMatch);
-    }
-
-    const numericValuePattern = /(IFC(?:REAL|INTEGER|NUMERIC|POSITIVE(?:LENGTH|PLANE)?MEASURE|LENGTH|AREA|VOLUME|COUNT|TIME)MEASURE?)\s*\(\s*([^)]+)\s*\)/;
-    match = line.match(numericValuePattern);
-
-    if (match) {
-        const [fullMatch, ifcType] = match;
-        const numValue = parseFloat(newValue);
-        const finalValue = isNaN(numValue) ? newValue : numValue;
-        const newMatch = `${ifcType}(${finalValue})`;
-        return line.replace(fullMatch, newMatch);
-    }
-
-    const booleanValuePattern = /(IFCBOOLEAN|IFCLOGICAL)\s*\(\s*\.(T|F|UNKNOWN)\.\s*\)/;
-    match = line.match(booleanValuePattern);
-
-    if (match) {
-        const [fullMatch, ifcType] = match;
-        const boolValue = newValue.toUpperCase() === 'TRUE' || newValue === '1' || newValue.toUpperCase() === 'T' ? 'T' :
-            newValue.toUpperCase() === 'FALSE' || newValue === '0' || newValue.toUpperCase() === 'F' ? 'F' : 'UNKNOWN';
-        const newMatch = `${ifcType}(.${boolValue}.)`;
-        return line.replace(fullMatch, newMatch);
-    }
-
-    return line;
-}
-
-function encodeIFCString(str) {
-    if (!str) {
-        return '';
-    }
-    return String(str).replace(/'/g, "\\'");
+    return result.content;
 }
 
 function downloadModifiedIFC(ifcContent, originalFileName) {
@@ -1356,53 +1057,6 @@ function downloadModifiedIFC(ifcContent, originalFileName) {
     URL.revokeObjectURL(url);
 
     ErrorHandler.success(`${i18n.t('viewer.fileSavedAs')} ${a.download}`);
-}
-
-function generateGUID() {
-    const chars = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$';
-    let guid = '';
-    for (let i = 0; i < 22; i++) {
-        guid += chars[Math.floor(Math.random() * chars.length)];
-    }
-    return guid;
-}
-
-function createPropertySingleValue(id, propName, value) {
-    const encodedName = encodeIFCString(propName);
-    const encodedValue = encodeIFCString(value);
-
-    let ifcType = 'IFCLABEL';
-    let formattedValue;
-
-    if (!isNaN(parseFloat(value)) && value.trim() !== '') {
-        ifcType = 'IFCREAL';
-        formattedValue = parseFloat(value);
-    } else if (value.toLowerCase() === 'true' || value.toLowerCase() === 'false') {
-        ifcType = 'IFCBOOLEAN';
-        formattedValue = `.${value.toUpperCase() === 'TRUE' ? 'T' : 'F'}.`;
-    } else {
-        formattedValue = `'${encodedValue}'`;
-    }
-
-    return `#${id}=IFCPROPERTYSINGLEVALUE('${encodedName}','Simple property set',${ifcType}(${formattedValue}),$);`;
-}
-
-function createQuantity(id, propName, value) {
-    const encodedName = encodeIFCString(propName);
-    const num = parseFloat(value);
-    const numericValue = isNaN(num) ? 0 : num;
-    return `#${id}=IFCQUANTITYLENGTH('${encodedName}',$,$,${numericValue});`;
-}
-
-function createPropertySet(id, guid, psetName, propertyIds) {
-    const encodedName = encodeIFCString(psetName);
-    const propRefs = propertyIds.map(pid => `#${pid}`).join(',');
-    return `#${id}=IFCPROPERTYSET('${guid}',#2,'${encodedName}','Property Set',(${propRefs}));`;
-}
-
-function createRelDefinesByProperties(id, guid, relatedObjects, relatingPset) {
-    const objRefs = relatedObjects.map(oid => `#${oid}`).join(',');
-    return `#${id}=IFCRELDEFINESBYPROPERTIES('${guid}',#2,$,$,(${objRefs}),#${relatingPset});`;
 }
 
 // =======================
@@ -2190,6 +1844,4 @@ window.addEventListener('languageChanged', () => {
 });
 
 // Expose pure functions for testing and external use
-window.parseIFCStructure = parseIFCStructure;
-window.classifyModification = classifyModification;
 window.applyModificationsToIFC = applyModificationsToIFC;
