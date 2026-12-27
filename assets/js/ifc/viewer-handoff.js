@@ -45,16 +45,6 @@
         }
     }
 
-    function decodeIfcContent(raw) {
-        if (raw instanceof ArrayBuffer) {
-            return new TextDecoder('utf-8').decode(raw);
-        }
-        if (raw && raw.buffer instanceof ArrayBuffer) {
-            return new TextDecoder('utf-8').decode(raw.buffer);
-        }
-        return String(raw || '');
-    }
-
     async function findStorageFile(file) {
         if (!window.BIMStorage) {
             throw new Error('BIMStorage is not available');
@@ -187,8 +177,8 @@
                 continue;
             }
             window.updateProgress(0, `Načítám z 3D vieweru (${i + 1}/${files.length}): ${storageFile.name}`);
-            const raw = await window.BIMStorage.getFileContent('ifc', storageFile.id);
-            await window.parseIFCAsync(decodeIfcContent(raw), storageFile.name, i + 1, files.length, storageFile.id);
+            const content = await window.BIMStorage.getFileSource('ifc', storageFile.id);
+            await window.parseIFCAsync(content, storageFile.name, i + 1, files.length, storageFile.id);
         }
         window.combineData();
         window.updateUI();

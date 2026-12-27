@@ -298,6 +298,9 @@ class StorageManager {
 
         const id = 'file_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
 
+        // Content first: a file that could not be written must not appear in the list.
+        await this.idb.set(`${this.storageKey}_file_${id}`, IFCText.storable(await Compression.compress(file.content)));
+
         // Store metadata only (NO content in data structure!)
         const fileMetadata = {
             id,
@@ -318,13 +321,6 @@ class StorageManager {
         if (this.metadata.folders[folderId] && !this.metadata.folders[folderId].files.includes(id)) {
             this.metadata.folders[folderId].files.push(id);
         }
-
-        // Save file content separately in IndexedDB, gzipped via Compression module
-        const contentKey = `${this.storageKey}_file_${id}`;
-        const compressed = await Compression.compress(file.content);
-        await this.idb.set(contentKey, compressed).catch(err =>
-            console.error('Failed to save file content:', err)
-        );
 
         // Save structure asynchronously without blocking (super fast now - no file content!)
         await this.save().catch(err => console.error('Failed to save file metadata:', err));
@@ -457,6 +453,10 @@ class StorageManager {
             return null;
         }
         return await Compression.decompressToBytes(stored);
+    }
+
+    async getFileSource(fileId) {
+        return await Compression.decompressToSource(await this.idb.get(`${this.storageKey}_file_${fileId}`));
     }
 
     async getFileWithContent(fileId) {
@@ -593,6 +593,13 @@ class IndexedDBStorageBackend {
 
         const storage = this._storageFor(type);
         return await storage.getFileBytes(fileId);
+    }
+
+    async getFileSource(type, fileId) {
+        if (!this.initialized) {
+            await this.init();
+        }
+        return await this._storageFor(type).getFileSource(fileId);
     }
 
     async getFileWithContent(type, nameOrId) {
@@ -792,6 +799,15 @@ window.BIMStorage = {
         }
         const content = await _activeBackend.getFileContent(type, fileId);
         return typeof content === 'string' ? new TextEncoder().encode(content) : content;
+    },
+
+    /** Text, or a Blob when it is too long for a string; both are read by IFCText. */
+    async getFileSource(type, fileId) {
+        if (typeof _activeBackend.getFileSource === 'function') {
+            return await _activeBackend.getFileSource(type, fileId);
+        }
+        const content = await _activeBackend.getFileContent(type, fileId);
+        return typeof content === 'string' ? content : await IFCText.fromBlob(new Blob([content]));
     },
 
     async getFileWithContent(type, nameOrId) {

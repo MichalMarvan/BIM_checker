@@ -220,13 +220,14 @@ window.IfcExport = (function() {
     class IfcModel {
         constructor(content) {
             this.content = content;
+            this.isText = typeof content === 'string';
             this.records = new Map();
             this.added = [];
             this.byGuid = new Map();
             this.maxId = 0;
             this.insertAt = -1;
             this.ownerHistory = null;
-            this.schema = (content.match(/FILE_SCHEMA\s*\(\s*\(\s*'([^']*)'/i)?.[1] || '').toUpperCase();
+            this.schema = (this.slice(0, 1048576).match(/FILE_SCHEMA\s*\(\s*\(\s*'([^']*)'/i)?.[1] || '').toUpperCase();
             this.setLinks = new Map();
             this.linksOf = new Map();
             this.propertyUse = new Map();
@@ -234,9 +235,14 @@ window.IfcExport = (function() {
             this.indexSets();
         }
 
+        /** Part of the original; positions in bytes are used for content that is not a string. */
+        slice(from, to) {
+            return this.isText ? this.content.slice(from, to) : new TextDecoder().decode(this.content.subarray(from, to));
+        }
+
         read() {
             let inData = false;
-            scanRecords(this.content, (text, start, end) => {
+            const onRecord = (text, start, end) => {
                 if (!inData) {
                     inData = /^DATA\s*(\(|$)/i.test(text);
                     return;
@@ -247,7 +253,31 @@ window.IfcExport = (function() {
                     return;
                 }
                 this.readRecord(text, start, end);
-            });
+            };
+            if (this.isText) {
+                scanRecords(this.content, onRecord);
+                return;
+            }
+            // One character for every byte keeps the positions; names are decoded properly afterwards.
+            let offset = 0;
+            for (const piece of IFCText.pieces(this.content, 'latin1')) {
+                scanRecords(piece, (text, start, end) => {
+                    const [from, to] = [offset + start, offset + end];
+                    if (/[^\x00-\x7f]/.test(text)) {
+                        scanRecords(this.slice(from, to), decoded => onRecord(decoded, from, to));
+                    } else {
+                        onRecord(IFCText.detach(text), from, to);
+                    }
+                });
+                offset += piece.length;
+            }
+        }
+
+        lastPosition(text, from, to) {
+            if (this.isText) {
+                return this.content.lastIndexOf(text, to);
+            }
+            return from + new TextDecoder('latin1').decode(this.content.subarray(from, to)).lastIndexOf(text);
         }
 
         readRecord(text, start, end) {
@@ -262,7 +292,7 @@ window.IfcExport = (function() {
                 for (let m = INNER_START.exec(text); m; m = INNER_START.exec(text)) {
                     if (m[1]) {
                         const inner = text.slice(m.index);
-                        this.readRecord(inner, this.content.lastIndexOf(m[1], end), end);
+                        this.readRecord(inner, this.lastPosition(m[1], start, end), end);
                         return;
                     }
                 }
@@ -369,11 +399,14 @@ window.IfcExport = (function() {
             return window.ViewerParser.parseProperty(property, this.records)?.value ?? '';
         }
 
-        toString() {
-            const eol = /\r\n/.test(this.content.slice(0, 2000)) ? '\r\n' : '\n';
+        /** Edited file: a string from a string, otherwise a Blob. */
+        write() {
+            const eol = /\r\n/.test(this.slice(0, 2000)) ? '\r\n' : '\n';
+            const original = (from, to) => (this.isText ? this.content.slice(from, to) : this.content.subarray(from, to));
+            const join = parts => (this.isText ? parts.join('') : new Blob(parts));
             const changed = [...this.records.values()].filter(r => r.dirty && r.start >= 0).sort((a, b) => a.start - b.start);
             if (changed.length === 0 && this.added.length === 0) {
-                return this.content;
+                return join([this.content]);
             }
             if (this.added.length > 0 && this.insertAt === -1) {
                 throw new Error('ENDSEC');
@@ -382,16 +415,16 @@ window.IfcExport = (function() {
             const pieces = [];
             let position = 0;
             for (const record of changed) {
-                pieces.push(this.content.slice(position, record.start), record.text);
+                pieces.push(original(position, record.start), record.text);
                 position = record.end;
             }
             if (this.added.length > 0) {
-                const before = this.content.slice(position, this.insertAt);
-                pieces.push(before, /\n\s*$/.test(before) ? '' : eol, ...this.added.map(record => record.text + eol));
+                const before = this.slice(Math.max(position, this.insertAt - 200), this.insertAt);
+                pieces.push(original(position, this.insertAt), /\n\s*$/.test(before) ? '' : eol, ...this.added.map(record => record.text + eol));
                 position = this.insertAt;
             }
-            pieces.push(this.content.slice(position));
-            return pieces.join('');
+            pieces.push(original(position));
+            return join(pieces);
         }
     }
 
@@ -739,7 +772,7 @@ window.IfcExport = (function() {
         for (const set of created) {
             createSet(model, set);
         }
-        return { content: model.toString(), skipped };
+        return { content: model.write(), skipped };
     }
 
     return Object.freeze({ applyChanges, encodeString, generateGuid });

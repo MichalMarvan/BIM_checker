@@ -155,8 +155,7 @@
                     try {
                         const meta = await BIMStorage.getFile('ifc', name);
                         if (meta) {
-                            const raw = await BIMStorage.getFileContent('ifc', meta.id);
-                            ifcFiles.push({ id: meta.id, name: meta.name, size: meta.size, content: decodeIfBuffer(raw) });
+                            ifcFiles.push({ id: meta.id, name: meta.name, size: meta.size, content: await BIMStorage.getFileSource('ifc', meta.id) });
                         } else {
                             missingIfcNames.push(name);
                         }

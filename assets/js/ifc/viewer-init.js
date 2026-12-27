@@ -962,7 +962,7 @@ async function exportModifiedIFC(fileInfo) {
         }
 
         const modifiedIfc = applyModificationsToIFC(
-            ifcContent,
+            IFCText.isBlob(ifcContent) ? new Uint8Array(await ifcContent.arrayBuffer()) : ifcContent,
             state.modifications,
             fileInfo.fileName,
             fileInfo.fileId
@@ -1004,7 +1004,8 @@ async function exportModifiedIFC(fileInfo) {
 
 /**
  * Writes the edits of one loaded file into its IFC text.
- * @returns {string|null} new file content, or null when it could not be written
+ * @param {string|Uint8Array} ifcContent
+ * @returns {string|Blob|null} new file content, or null when it could not be written
  */
 function applyModificationsToIFC(ifcContent, modifications, fileName, fileId = null) {
     const inFile = item => fileId !== null && fileId !== undefined
@@ -1385,7 +1386,6 @@ async function loadSelectedFilesFromStorage() {
             closeStoragePickerModal();
 
             const fileArray = Array.from(selectedStorageFiles);
-            const decoder = new TextDecoder('utf-8');
             for (let i = 0; i < fileArray.length; i++) {
                 const fileId = fileArray[i];
                 const meta = storageMetadata && storageMetadata.files && storageMetadata.files[fileId];
@@ -1395,12 +1395,9 @@ async function loadSelectedFilesFromStorage() {
                     window._currentIFCName = meta.name;
                     window._currentIFCFolder = fileId.includes('/') ? fileId.slice(0, fileId.lastIndexOf('/')) : '';
                 }
-                const buf = await window.BIMStorage.backend.getFileContent('ifc', fileId);
-                if (buf) {
-                    // parseIFCAsync expects string content (IFC is a text format).
-                    // Local folder backend returns ArrayBuffer — decode to text.
-                    const text = (buf instanceof ArrayBuffer) ? decoder.decode(buf) : buf;
-                    await window.parseIFCAsync(text, meta.name, i + 1, fileArray.length, fileId);
+                const content = await window.BIMStorage.getFileSource('ifc', fileId);
+                if (content) {
+                    await window.parseIFCAsync(content, meta.name, i + 1, fileArray.length, fileId);
                 }
             }
 
@@ -1449,7 +1446,7 @@ async function loadSelectedFilesFromStorage() {
                     });
 
                     // Stored content is gzipped; decompress (legacy data passes through).
-                    const fileContent = await window.Compression.decompress(rawContent);
+                    const fileContent = await window.Compression.decompressToSource(rawContent);
 
                     if (fileContent) {
                         await window.parseIFCAsync(fileContent, fileMetadata.name, i + 1, fileArray.length, fileId);

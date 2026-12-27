@@ -52,8 +52,9 @@ export async function getParsedIfc(filename) {
     await window.BIMStorage.init();
     const meta = await window.BIMStorage.getFile('ifc', filename);
     if (!meta) throw new Error(`File not found: ${filename}`);
-    const content = contentToText(await window.BIMStorage.getFileContent('ifc', meta.id));
-    const entities = window.IFCParserCore.parseIFCContent(content, filename);
+    const content = await window.BIMStorage.getFileSource('ifc', meta.id);
+    const large = window.IFCText.isBlob(content);
+    const entities = window.IFCParserCore.parseIFCContent(large ? await content.arrayBuffer() : content, filename, { skipGeometry: large });
 
     if (_ifcParseCache.size >= MAX_CACHE) {
         const oldest = _ifcParseCache.keys().next().value;

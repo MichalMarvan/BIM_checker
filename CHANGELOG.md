@@ -21,7 +21,13 @@ All notable changes to this project will be documented in this file.
 - Offline cache is renewed also when only a bundled library changes
 - Elements that share a GUID with another element no longer disappear from search, tree and tables of the 3D viewer
 
+- **3D viewer:** solids with free-form (spline) surfaces and inner voids, sloped flanges of rolled profiles, tapered solids and composite profiles in revolved solids are drawn in their real shape
+- **3D viewer:** Czech names in schedules from Primavera and Excel are readable; tasks that end before they start are left out
+- **3D viewer:** elements longer than 1 km (road and railway bodies, terrain) are no longer left out, and thin linear structures stay visible when the whole model is in view
+- A file that the browser could not store is no longer listed as saved
+
 ### Added
+- **Files over 512 MB** open also in the validator, the IFC table and its export
 - **3D viewer: all tools are on** and work with one selection: search (text or meaning), model tree, colours, saved selections, element table, issues with pins and BCF, image, PDF report and shared links
 - **3D viewer, clashes:** computed on the real shape with the size of the overlap; touching elements are not reported; optional minimum gap; an issue can be made from a clash
 - **3D viewer, two versions:** added, removed and changed elements in colours, with the old and new values

@@ -2,13 +2,13 @@
 /* Copyright (C) 2025 Michal Marvan */
 describe('3D IFC revolved area solid', () => {
     async function buildRevolved(ifc, expressId) {
-        const [{ parseStepText }, { EntityIndex }, meshTypes] = await Promise.all([
+        const [{ parseStepText }, { EntityIndex }, solids] = await Promise.all([
             import('../../assets/js/3d/ifc-engine/parser/step-parser.js'),
             import('../../assets/js/3d/ifc-engine/parser/entity-index.js'),
-            import('../../assets/js/3d/ifc-engine/geometry/mesh-types.js')
+            import('../../assets/js/3d/ifc-engine/geometry/lofted-solids.js')
         ]);
         const { entities } = parseStepText(ifc);
-        const geom = meshTypes.revolvedAreaSolidToGeometry(new EntityIndex(entities), expressId);
+        const geom = solids.revolvedAreaSolidToGeometry(new EntityIndex(entities), expressId);
         if (!geom) return null;
         geom.computeBoundingBox();
         // Fold userData.localOrigin back in so asserts see solid-local coords.

@@ -237,16 +237,49 @@ const NORMAL_PASS_LAYER = 1;
 const FEATURE_EDGE_OPACITY = 0.85;
 const FEATURE_EDGE_FADE_START = 0.35;
 const FEATURE_EDGE_FADE_END = 0.9;
+// Surface of the model / square of its diagonal. Below this the model is a line thinner than
+// a pixel when it fits the view (kerbs, cables, road markings) and only its outlines are visible.
+const SLENDER_COVERAGE = 0.02;
+const SLENDER_SAMPLES = 200000;
+
+/** @param {THREE.BufferGeometry} geometry indexed triangles of a whole model */
+export function isSlender(geometry) {
+  if (!geometry.boundingBox) geometry.computeBoundingBox();
+  const diagonal = geometry.boundingBox.min.distanceTo(geometry.boundingBox.max);
+  const { position } = geometry.attributes;
+  const { index } = geometry;
+  const step = 3 * Math.ceil(index.count / 3 / SLENDER_SAMPLES);
+  const triangle = new THREE.Triangle();
+  let area = 0;
+  for (let i = 0; i < index.count; i += step) {
+    triangle.setFromAttributeAndIndices(position, index.getX(i), index.getX(i + 1), index.getX(i + 2));
+    area += triangle.getArea();
+  }
+  return area * step / 3 < SLENDER_COVERAGE * diagonal * diagonal;
+}
+
+// A body of a road or a railway has kilometres; longer than this are only broken coordinates.
+const MAX_LENGTH_METRES = 100000;
+
+/**
+ * Longest extent that is still taken as a real element, in the units of `extents`.
+ * @param {number[]} extents
+ * @param {number} [lengthScale] metres in one unit
+ */
+export function longestAccepted(extents, lengthScale = 1) {
+  const sorted = extents.filter(Number.isFinite).sort((a, b) => a - b);
+  const median = sorted[Math.floor(sorted.length / 2)] || 0;
+  return Math.max(median * 100, MAX_LENGTH_METRES / Math.max(lengthScale, 1e-6));
+}
 
 /**
  * Compute a Box3 over the supplied meshes' WORLD bboxes, robust to a small
  * number of mesh outliers with corrupt / garbage coordinates.
  *
  * Two-stage filter:
- *   1. Drop meshes whose own bbox extent exceeds 100× the median extent
- *      (these are typically the IFC parser's mis-decoded geometries with
- *      random vertex coords blowing up to km / mm scale).
- *   2. Drop centres outside the 2.5%/97.5% per-axis percentile.
+ *   1. Drop meshes longer than longestAccepted() (corrupt coordinates).
+ *   2. Drop centres outside the 2.5%/97.5% per-axis percentile, unless the mesh
+ *      reaches into the box of the others (a long road body has its centre anywhere).
  *
  * Returns null when no mesh survives.
  */
@@ -269,9 +302,7 @@ export function computeRobustBbox(meshes) {
   }
   if (entries.length === 0) return null;
 
-  extents.sort((a, b) => a - b);
-  const medianExt = extents[Math.floor(extents.length * 0.5)] || 0;
-  const extentCap = Math.max(medianExt * 100, 1000); // never below 1 km cap
+  const extentCap = longestAccepted(extents);
   const sized = entries.filter(e => e.ex <= extentCap);
   if (sized.length === 0) return null;
 
@@ -289,20 +320,11 @@ export function computeRobustBbox(meshes) {
   );
   if (keep.length === 0) return null;
 
-  let minX = Infinity, minY = Infinity, minZ = Infinity;
-  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-  for (const e of keep) {
-    if (e.wb.min.x < minX) minX = e.wb.min.x;
-    if (e.wb.min.y < minY) minY = e.wb.min.y;
-    if (e.wb.min.z < minZ) minZ = e.wb.min.z;
-    if (e.wb.max.x > maxX) maxX = e.wb.max.x;
-    if (e.wb.max.y > maxY) maxY = e.wb.max.y;
-    if (e.wb.max.z > maxZ) maxZ = e.wb.max.z;
-  }
-  return new THREE.Box3(
-    new THREE.Vector3(minX, minY, minZ),
-    new THREE.Vector3(maxX, maxY, maxZ)
-  );
+  const core = new THREE.Box3();
+  for (const e of keep) core.union(e.wb);
+  const box = core.clone();
+  for (const e of sized) if (e.wb.intersectsBox(core)) box.union(e.wb);
+  return box;
 }
 
 export class ViewerCore {
@@ -838,12 +860,8 @@ export class ViewerCore {
       console.log(`[viewer] addModel: geometry via ${geometryBuild.workers} workers — ${geometryBuild.delivered} products delivered, ${geometryBuild.fallback} built on main, ${geometryBuild.parallelMs.toFixed(0)} ms parallel phase`);
     }
     const tOut0 = profile ? performance.now() : 0;
-    const sortedExt = candidates.map(c => c.ext).filter(Number.isFinite).sort((a, b) => a - b);
-    const medianExt = sortedExt[Math.floor(sortedExt.length / 2)] || 0;
-    // Cap is 100× median, but never below 1km / lengthScale (so mm-unit files
-    // get a cap of 1,000,000 units which is still 1km in scene-local).
-    const cap = Math.max(medianExt * 100, 1000 / Math.max(lengthScale, 1e-6));
-    const accepted = sortedExt.length > 0 ? candidates.filter(c => c.ext <= cap) : candidates;
+    const cap = longestAccepted(candidates.map(c => c.ext), lengthScale);
+    const accepted = candidates.filter(c => !(c.ext > cap));
     const skipped = candidates.length - accepted.length;
     geometryStats.outlierItemCount = skipped;
     geometryStats.renderedElementCount = new Set(accepted.map(c => c.entity.expressId)).size;
@@ -857,7 +875,7 @@ export class ViewerCore {
       profile.outlierMs += performance.now() - tOut0;
     }
     if (skipped > 0) {
-      console.warn(`[viewer] addModel: skipped ${skipped} outlier mesh items (extent > ${cap.toFixed(0)}, median ${medianExt.toFixed(2)})`);
+      console.warn(`[viewer] addModel: skipped ${skipped} outlier mesh items (extent > ${cap.toFixed(0)})`);
     }
     const finishProfile = () => {
       const rec = this._models.get(modelId);
@@ -1388,7 +1406,7 @@ export class ViewerCore {
    * fills the view (ratio ≥ FADE_END) they disappear entirely — at that
    * range the 1px lines would otherwise merge into a black silhouette and
    * drown the element colours. material.visible doubles as a draw-call
-   * skip so a fully faded overlay costs nothing.
+   * skip so a fully faded overlay costs nothing. Slender models keep them.
    */
   _updateFeatureEdgesFade() {
     if (this._featureEdgesVisible !== true) return;
@@ -1401,8 +1419,10 @@ export class ViewerCore {
     const opacity = FEATURE_EDGE_OPACITY * (1 - t);
     for (const m of this._models.values()) {
       if (!m.featureEdgesMaterial) continue;
-      m.featureEdgesMaterial.opacity = opacity;
-      m.featureEdgesMaterial.visible = opacity > 0.02;
+      if (m.merged) m.slender ??= isSlender(m.meshes[0].geometry);
+      const shown = m.slender ? FEATURE_EDGE_OPACITY : opacity;
+      m.featureEdgesMaterial.opacity = shown;
+      m.featureEdgesMaterial.visible = shown > 0.02;
     }
     this._updateEdgesLod();
   }

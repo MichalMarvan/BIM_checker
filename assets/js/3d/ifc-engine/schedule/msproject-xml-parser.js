@@ -61,7 +61,7 @@ export function parseMsProjectXml(xmlText, opts = {}) {
     const start = isoDateOnly(getText(t, 'Start'));
     const end = isoDateOnly(getText(t, 'Finish'));
     if (!uid || uid === '0') continue;  // UID 0 = project summary task, skip
-    if (!name || !start || !end) continue;
+    if (!name || !start || !end || end < start) continue;
 
     // Parent from OutlineNumber: "1.2.3" → parent is "1.2"
     const outline = getText(t, 'OutlineNumber');

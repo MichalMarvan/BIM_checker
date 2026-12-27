@@ -8,6 +8,7 @@ import '../../common/csv.js';
 import { tr } from '../i18n.js';
 import { getSchedule, listSchedules, saveSchedule } from '../ifc-engine/schedule/schedule-store.js';
 import { writeScheduleCsv } from '../ifc-engine/schedule/csv-parser.js';
+import { decodeScheduleText } from '../ifc-engine/schedule/decode-text.js';
 import { storeyRule } from '../ifc-engine/schedule/timeline-engine.js';
 import { download, emptyState, escapeHtml, guidsOf, message, pick } from './panel-kit.js';
 
@@ -93,7 +94,7 @@ export default class TimelinePanel {
     }
 
     async _load(file) {
-        const text = await file.text();
+        const text = decodeScheduleText(await file.arrayBuffer());
         const parse = { csv: 'parseScheduleCsv', xml: 'parseMsProjectXml', xer: 'parseP6Xer' }[file.name.split('.').pop().toLowerCase()];
         try {
             await this._start(this.engine[parse](text, { name: file.name }));

@@ -5,11 +5,12 @@
  * Delegates to IFCParserCore.parseIFCContent for actual work.
  *
  * Pool dispatcher (WorkerPool) wraps each task in a taskId envelope:
- *   incoming: { taskId, type: 'PARSE', data: { content, fileName } }
+ *   incoming: { taskId, type: 'PARSE', data: { content, fileName, skipGeometry } }
  *   reply:    { taskId, type: 'PARSE_DONE', data: entities[] }
  *   error:    { taskId, error: 'message' }
  */
 importScripts('../common/property-set-index.js');
+importScripts('../common/ifc-text.js');
 importScripts('../common/ifc-parser-core.js');
 
 self.onmessage = function(e) {
@@ -17,7 +18,7 @@ self.onmessage = function(e) {
     if (type !== 'PARSE') return;
 
     try {
-        const entities = self.IFCParserCore.parseIFCContent(data.content, data.fileName);
+        const entities = self.IFCParserCore.parseIFCContent(data.content, data.fileName, { skipGeometry: data.skipGeometry });
         self.postMessage({ taskId, type: 'PARSE_DONE', data: entities });
     } catch (err) {
         self.postMessage({ taskId, error: err.message || String(err) });

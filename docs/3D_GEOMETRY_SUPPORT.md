@@ -13,9 +13,11 @@ typy vidět v panelu **Modely → Další akce → Informace** a v
 | `IfcTriangulatedFaceSet` | Přesná | Trojúhelníková síť včetně indexovaných barev. |
 | `IfcPolygonalFaceSet` | Přesná | Polygonální plochy jsou triangulovány. |
 | `IfcFacetedBrep` | Přesná | Facetovaný BRep je převeden na trojúhelníky. |
+| `IfcAdvancedBrep` (i s dutinami) | Přesná s tesselační tolerancí | Rovinné, válcové, kuželové, kulové, anuloidové, vysunuté, rotační i spline plochy včetně racionálních. Hranice plochy se bere z jejích hran. |
 | `IfcShellBasedSurfaceModel` | Přesná | Skořepinový povrch je převeden na trojúhelníky. |
 | `IfcExtrudedAreaSolid` | Přesná pro podporované profily | Profil a směr vysunutí se vyhodnotí přímo. |
-| `IfcRevolvedAreaSolid` | Přesná pro podporované profily | Rotační těleso je vzorkováno do sítě. |
+| `IfcExtrudedAreaSolidTapered` / `IfcRevolvedAreaSolidTapered` | Přesná pro podporované profily | Přechod mezi dvěma profily. |
+| `IfcRevolvedAreaSolid` | Přesná pro podporované profily | Rotační těleso je vzorkováno do sítě, i se složeným profilem a otvory. |
 | `IfcSweptDiskSolid` | Přesná s tesselační tolerancí | Trasa a kruhový průřez jsou vzorkovány. |
 | `IfcMappedItem` | Přesná | Sdílená geometrie a transformační matice se skládají rekurzivně. |
 | `IfcBooleanResult` / `IfcBooleanClippingResult` | Přesná s tesselační tolerancí | Sjednocení, průnik a rozdíl včetně vnořených stromů. Když výpočet selže, vykreslí se první operand a zvýší se `fallbackGeometryCount`. |
@@ -27,8 +29,12 @@ typy vidět v panelu **Modely → Další akce → Informace** a v
 
 ## Známá omezení
 
-- Neúplné jsou spline plochy a dutiny v advanced brep, obecné křivky na ploše,
-  sklon přírub u profilů a složené profily v rotačních tělesech.
+- Zakřivené plochy a kruhy jsou nahrazené trojúhelníky, objem se proto od
+  přesné hodnoty mírně liší (u tenké výztuže s 16 stranami asi o 1,5 %).
+- Sklon přírub u profilů I, U, L a T se měří od míst, která udávají normy
+  válcovaných profilů. Schéma IFC toto místo nestanoví.
+- Skořepina, která není v souboru uzavřená, se vykreslí jako plocha a nemá
+  spolehlivý objem.
 
 ## Diagnostické údaje
 

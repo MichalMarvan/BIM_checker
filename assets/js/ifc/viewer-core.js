@@ -204,12 +204,7 @@ function updateProgress(percent, status) {
 }
 
 function readFileAsync(file) {
-    return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = e => resolve(e.target.result);
-        reader.onerror = reject;
-        reader.readAsText(file);
-    });
+    return IFCText.fromBlob(file);
 }
 
 function viewerFileKey(fileName, fileId) {
@@ -302,7 +297,7 @@ async function storeIFCContent(fileName, content, fileId) {
         const transaction = ViewerState.ifcCacheDB.transaction(['ifc_files_v2'], 'readwrite');
         const store = transaction.objectStore('ifc_files_v2');
         const cacheKey = viewerFileKey(fileName, fileId);
-        const request = store.put({ cacheKey, fileName, fileId: fileId ?? null, content });
+        const request = store.put({ cacheKey, fileName, fileId: fileId ?? null, content: IFCText.storable(content) });
 
         request.onsuccess = () => resolve();
         request.onerror = () => reject(request.error);

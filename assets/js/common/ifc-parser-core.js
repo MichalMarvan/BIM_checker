@@ -215,13 +215,24 @@
     }
 
     function forEachRecord(content, onRecord) {
-        const text = content || '';
-        const dataMatch = DATA_SECTION_RE.exec(text);
-        if (!dataMatch) {
-            return;
+        const pieces = typeof content === 'string' || !content ? [content || ''] : global.IFCText.pieces(content);
+        let state = 'header';
+        for (const piece of pieces) {
+            state = scanPiece(piece, state, onRecord);
+            if (state === 'end') {
+                return;
+            }
+        }
+    }
+
+    /** Records of one piece of the file; returns where the piece ends: 'header', 'data' or 'end'. */
+    function scanPiece(text, state, onRecord) {
+        const dataMatch = state === 'header' ? DATA_SECTION_RE.exec(text) : null;
+        if (state === 'header' && !dataMatch) {
+            return 'header';
         }
         const scanRe = /['/;]/g;
-        let segStart = dataMatch.index + dataMatch[0].length;
+        let segStart = dataMatch ? dataMatch.index + dataMatch[0].length : 0;
         let recordText = '';
         scanRe.lastIndex = segStart;
         for (let m = scanRe.exec(text); m !== null; m = scanRe.exec(text)) {
@@ -243,7 +254,7 @@
                 segStart = at + 1;
                 if (rec === '' || rec.charCodeAt(0) !== 35 /* # */) {
                     if (/^ENDSEC$/i.test(rec)) {
-                        break;
+                        return 'end';
                     }
                     continue;
                 }
@@ -253,6 +264,7 @@
                 onRecord(rec);
             }
         }
+        return 'data';
     }
 
     // Záznam, který spolkl následující entitu (chybí `);`): hlavu zahodit, zbytek zpracovat.
@@ -275,15 +287,58 @@
         return statements;
     }
 
-    function buildEntityMap(content) {
-        const map = new Map();
+    // Shape and appearance only: IDS cannot attach properties, materials, classifications
+    // or relations to them. Profiles are not here, they have properties of their own.
+    const GEOMETRY_TYPES = new Set(`
+        CARTESIANPOINT CARTESIANPOINTLIST2D CARTESIANPOINTLIST3D DIRECTION VECTOR LOCALPLACEMENT
+        AXIS1PLACEMENT AXIS2PLACEMENT2D AXIS2PLACEMENT3D CARTESIANTRANSFORMATIONOPERATOR3D
+        POLYLOOP EDGELOOP VERTEXLOOP ORIENTEDEDGE EDGE EDGECURVE VERTEXPOINT
+        FACE FACESURFACE ADVANCEDFACE FACEBOUND FACEOUTERBOUND CLOSEDSHELL OPENSHELL CONNECTEDFACESET
+        FACETEDBREP FACETEDBREPWITHVOIDS ADVANCEDBREP ADVANCEDBREPWITHVOIDS FACEBASEDSURFACEMODEL SHELLBASEDSURFACEMODEL
+        TRIANGULATEDFACESET TRIANGULATEDIRREGULARNETWORK POLYGONALFACESET INDEXEDPOLYGONALFACE INDEXEDPOLYGONALFACEWITHVOIDS
+        EXTRUDEDAREASOLID EXTRUDEDAREASOLIDTAPERED REVOLVEDAREASOLID REVOLVEDAREASOLIDTAPERED
+        SWEPTDISKSOLID SWEPTDISKSOLIDPOLYGONAL FIXEDREFERENCESWEPTAREASOLID SURFACECURVESWEPTAREASOLID
+        BOOLEANRESULT BOOLEANCLIPPINGRESULT HALFSPACESOLID POLYGONALBOUNDEDHALFSPACE BOXEDHALFSPACE CSGSOLID BLOCK BOUNDINGBOX
+        LINE CIRCLE ELLIPSE POLYLINE INDEXEDPOLYCURVE TRIMMEDCURVE COMPOSITECURVE COMPOSITECURVESEGMENT CURVESEGMENT
+        BSPLINECURVEWITHKNOTS RATIONALBSPLINECURVEWITHKNOTS PCURVE SURFACECURVE SEAMCURVE
+        PLANE CYLINDRICALSURFACE SPHERICALSURFACE TOROIDALSURFACE BSPLINESURFACEWITHKNOTS RATIONALBSPLINESURFACEWITHKNOTS
+        SURFACEOFLINEAREXTRUSION SURFACEOFREVOLUTION CURVEBOUNDEDPLANE CURVEBOUNDEDSURFACE RECTANGULARTRIMMEDSURFACE
+        GEOMETRICSET GEOMETRICCURVESET MAPPEDITEM REPRESENTATIONMAP SHAPEREPRESENTATION PRODUCTDEFINITIONSHAPE
+        STYLEDITEM STYLEDREPRESENTATION PRESENTATIONSTYLEASSIGNMENT COLOURRGB COLOURRGBLIST INDEXEDCOLOURMAP
+        SURFACESTYLE SURFACESTYLESHADING SURFACESTYLERENDERING CURVESTYLE FILLAREASTYLE TEXTUREVERTEXLIST INDEXEDTRIANGLETEXTUREMAP
+    `.trim().split(/\s+/).map(name => `IFC${name}`));
+
+    function forEachEntity(content, onEntity) {
         forEachRecord(content, raw => splitSwallowedRecords(raw, rec => {
             const match = ENTITY_RECORD_RE.exec(rec);
             if (match) {
-                map.set(match[1], { id: match[1], type: match[2].toUpperCase(), params: match[3] });
+                onEntity(match[1], match[2].toUpperCase(), match[3]);
             }
         }));
+    }
+
+    function buildEntityMap(content, skipGeometry = false) {
+        const map = new Map();
+        const own = typeof content === 'string' ? text => text : global.IFCText.detach;
+        forEachEntity(content, (id, type, params) => {
+            if (skipGeometry && GEOMETRY_TYPES.has(type)) {
+                map.delete(id);
+                return;
+            }
+            map.set(own(id), { id: own(id), type, params: own(params) });
+        });
         return map;
+    }
+
+    /** Number of entities of every type, without building them. */
+    function countTypes(content) {
+        const ids = new Map();
+        forEachEntity(content, (id, type) => ids.set(Number(id), type));
+        const counts = new Map();
+        for (const type of ids.values()) {
+            counts.set(type, (counts.get(type) || 0) + 1);
+        }
+        return counts;
     }
 
     // 1e-3 ** 2 is 0.0000010000000000000002; decimal factors are exact in 15 digits.
@@ -751,9 +806,15 @@
         return match ? match[1].toUpperCase() : 'UNKNOWN';
     }
 
-    function parseIFCContent(content, fileName) {
-        if (typeof content !== 'string') throw new TypeError('IFC content must be a string');
-        const entityMap = buildEntityMap(content);
+    /**
+     * @param {string|ArrayBuffer|Uint8Array|Blob} content - a Blob only in a worker
+     * @param {{ skipGeometry?: boolean }} [options] - leave out GEOMETRY_TYPES, see ValidationEngine.needsGeometry
+     */
+    function parseIFCContent(content, fileName, { skipGeometry = false } = {}) {
+        if (typeof content !== 'string' && !(content instanceof ArrayBuffer || ArrayBuffer.isView(content) || global.IFCText?.isBlob(content))) {
+            throw new TypeError('IFC content must be a string, bytes or a Blob');
+        }
+        const entityMap = buildEntityMap(content, skipGeometry);
         const units = buildUnits(entityMap);
         const propertyDefinitions = new Map();
         const relDefinesMap = new Map();
@@ -869,6 +930,8 @@
     global.IFCParserCore = {
         parseIFCContent,
         detectSchema,
+        countTypes,
+        GEOMETRY_TYPES,
         _extractGUID: extractGUID,
         _extractName: extractName,
         _decodeIFCString: decodeIFCString,

@@ -499,7 +499,7 @@ Cíl: viewer a parser správně podle buildingSMART; postup = validace → viewe
 - [x] Soubory >512 MiB: bajtový lexer (SoA index), načtení z bajtů bez JS řetězce, import velkých souborů jako Blob, ochrana proti tiché ztrátě; UI test syntetického 768 MiB IFC bez chyb (281 s, RSS 3,6 GiB), D214X RSS 4596→2190 MiB
 - [x] Vizuální kontrola nových typů (částečně): advanced brep odpovídá datům, faceted brep shora odpovídá datům; 3D tvar faceted brep, CSG blok, surface-model a georeferencování vizuálně NEOVĚŘENY (kryje je jen oracle web-ifc v korpusové bráně)
 - [ ] Geometrie ve více workerech (návrh: Fable analýza SharedArrayBuffer vs kopie bajtů)
-- [ ] Zbývá: IfcPolygonalBoundedHalfSpace nekonvexní, booleany jiné než extruze, ADD2 EXPRESS pro IFC4X3, validátor/IDS stránky s vlastními parsery mají strop 512 MiB
+- [ ] Zbývá: ADD2 EXPRESS pro IFC4X3
 
 ## Soulad s buildingSMART: oprava nálezů z auditu ✅ (2026-12-26)
 - [x] IFC export přepsán (`ifc-export.js`); 42 souborů (3 certifikační modely × 14 scénářů) ověřeno v IfcOpenShell bez nových chyb
@@ -516,7 +516,11 @@ Cíl: viewer a parser správně podle buildingSMART; postup = validace → viewe
 - [x] Skryté nástroje projity beze změny, stav a místo na poznámky v `docs/3D_SKRYTE_NASTROJE.md`
 - [x] Skryté nástroje přepracovány a zapnuty (2026-12-27), popis a poznámky v `docs/3D_SKRYTE_NASTROJE.md`
 - [ ] Michalova kontrola nástrojů a úpravy podle poznámek
-- [ ] Ověřit: skutečná grafická karta, soubory MS Project a Primavera, 3D Tiles v Cesiu
-- [ ] Zbývá: spline plochy v advanced brep, sklon přírub, složené profily v rotačních tělesech, ADD2 EXPRESS pro IFC4X3, strop 512 MiB na stránkách validátoru a IDS
+- [x] Harmonogramy MS Project a Primavera na skutečných souborech, 3D Tiles v CesiumJS, GPS proti 154 bodům ČÚZK (2026-12-27)
+- [x] Spline plochy a dutiny v advanced brep, sklon přírub, složené profily v rotačních tělesech; pipeline v13 (2026-12-27)
+- [x] Strop 512 MiB odstraněn ve validátoru, IFC tabulce a exportu; ověřeno souborem 703 MB (2026-12-27)
+- [x] Prvky delší než 1 km se už nezahazují (skrytá tělesa silnic v 5 reálných modelech), tenké liniové stavby jsou vidět i v celkovém pohledu (2026-12-27)
+- [ ] Ověřit plynulost na skutečné grafické kartě
+- [ ] Zbývá: ADD2 EXPRESS pro IFC4X3
 
 Branch: 3d-viewer-integration

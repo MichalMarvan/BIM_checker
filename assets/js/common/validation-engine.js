@@ -562,6 +562,23 @@ const ValidationEngine = (function() {
         }
     }
 
+    /**
+     * True when some specification may select points, faces, styles and other entities of
+     * IFCParserCore.GEOMETRY_TYPES. Otherwise the parser can leave them out, which saves
+     * most of the memory of a large file and does not change any result.
+     */
+    function needsGeometry(specifications) {
+        const unattached = ['property', 'classification', 'material', 'partOf'];
+        return (specifications || []).some(spec => {
+            const facets = spec.applicability || [];
+            const entityFacets = facets.filter(facet => facet.type === 'entity');
+            if (entityFacets.length === 0) {
+                return !facets.some(facet => unattached.includes(facet.type));
+            }
+            return [...IFCParserCore.GEOMETRY_TYPES].some(entity => entityFacets.every(facet => entityNameMatches({ entity }, facet.name, {})));
+        });
+    }
+
     function filterByApplicability(entities, applicability, ctx) {
         if (!applicability || applicability.length === 0) return entities;
         return entities.filter(entity => applicability.every(facet => checkFacetMatch(entity, facet, ctx)));
@@ -694,6 +711,7 @@ const ValidationEngine = (function() {
         matchValue,
         cardinalityResult,
         checkEntityFacet,
+        needsGeometry,
         checkPredefinedType,
         checkPropertyFacet,
         checkAttributeFacet,

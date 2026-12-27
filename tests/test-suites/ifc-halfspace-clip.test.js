@@ -206,5 +206,13 @@ ${pts} #37=IFCPOLYLINE((${refs},#50));
             const g = await clip(BOX + bounded([[0, -3], [3, -3], [3, 3], [1, 3], [1, 0], [0, 0]]));
             expect(g).toBe(null);
         });
+        it('concave polygon is cut by the general boolean: L notch of 3×5 removed', async () => {
+            await load();
+            const { evaluateBoolean } = await import('../../assets/js/3d/ifc-engine/geometry/boolean-tree.js');
+            const step = BOX + bounded([[0, -3], [3, -3], [3, 3], [0.5, 3], [0.5, 0], [0, 0]]) + '#40=IFCBOOLEANCLIPPINGRESULT(.DIFFERENCE.,#20,#30);';
+            const parsed = parseStepText(`ISO-10303-21; HEADER; FILE_SCHEMA(('IFC4')); ENDSEC; DATA; ${step} ENDSEC; END-ISO-10303-21;`);
+            const { geometry } = evaluateBoolean(new EntityIndex(parsed.entities), 40, leaf);
+            close(volume(geometry), 65, 1e-3);
+        });
     });
 });

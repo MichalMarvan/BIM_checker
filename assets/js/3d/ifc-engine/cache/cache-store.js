@@ -10,6 +10,8 @@ const STORE = 'models';
 const DB_VERSION = REGISTERED_DB?.version || 1;
 const DEFAULT_MAX_BYTES = 1024 * 1048576;
 const DEFAULT_MAX_ENTRIES = 20;
+// Chromium never finishes writing an array over 127 MB and reports no error; a Blob is fine.
+const MAX_ARRAY_BYTES = 64 * 1048576;
 
 let _dbPromise = null;
 
@@ -49,7 +51,7 @@ export async function cacheGet(hash) {
         if (!rec) return null;
         // touch lastUsed (fire and forget)
         tx(db, 'readwrite', s => s.put({ ...rec, lastUsed: Date.now() })).catch(() => {});
-        return rec.buf;
+        return rec.buf instanceof Blob ? await rec.buf.arrayBuffer() : rec.buf;
     } catch (e) {
         console.warn('[model-cache] get failed:', e);
         return null;
@@ -58,7 +60,8 @@ export async function cacheGet(hash) {
 
 /** Store a serialized model. Evicts LRU entries once on quota pressure. */
 export async function cachePut(hash, buf, meta = {}) {
-    const rec = { hash, buf, name: meta.name || '', size: buf.byteLength, created: Date.now(), lastUsed: Date.now() };
+    const content = buf.byteLength > MAX_ARRAY_BYTES ? new Blob([buf]) : buf;
+    const rec = { hash, buf: content, name: meta.name || '', size: buf.byteLength, created: Date.now(), lastUsed: Date.now() };
     try {
         const db = await openDb();
         try {

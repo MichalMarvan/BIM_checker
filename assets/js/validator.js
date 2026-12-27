@@ -293,7 +293,7 @@ function handleIFCFiles(files) {
     // Reads each file once specifically for this — done async so the UI is unblocked.
     if (window.BIMStorage && typeof window.BIMStorage.persistDropped === 'function') {
         for (const file of ifcFiles_filtered) {
-            file.text().then(content => {
+            IFCText.fromBlob(file).then(content => {
                 window.BIMStorage.persistDropped('ifc', file, content);
             }).catch(err => {
                 console.warn('[handleIFCFiles] read failed for persist:', file.name, err);
@@ -482,9 +482,9 @@ async function performValidation() {
             currentFile.textContent = `📦 ${file.name}`;
             await new Promise(resolve => setTimeout(resolve, 50));
 
-            const content = await readFileAsText(file);
-            const entities = parseIFCFile(content, file.name);
-            const schema = IFCParserCore.detectSchema(content);
+            const content = await IFCText.fromBlob(file);
+            const entities = await parseIFCFileAsync(content, file.name, idsFiles.flatMap(ids => ids.data.specifications));
+            const schema = IFCParserCore.detectSchema(await IFCText.head(content));
             parsedIfcFiles.push({
                 fileName: file.name,
                 entities: entities,
@@ -568,22 +568,18 @@ function readFileAsText(file) {
 }
 
 // IFC Parsing — dispatches to WorkerPool if available, falls back to main thread
-async function parseIFCFileAsync(content, fileName) {
+async function parseIFCFileAsync(content, fileName, specifications) {
+    const skipGeometry = Boolean(specifications) && !ValidationEngine.needsGeometry(specifications);
     const pool = _getIfcParserPool();
     if (pool) {
         try {
-            return await pool.submit('PARSE', { content, fileName });
+            return await pool.submit('PARSE', { content, fileName, skipGeometry });
         } catch (e) {
             console.warn('Worker parse failed, falling back to main thread:', e);
         }
     }
     await new Promise(resolve => setTimeout(resolve, 0));
-    return IFCParserCore.parseIFCContent(content, fileName);
-}
-
-// Sync version for compatibility — delegates to IFCParserCore
-function parseIFCFile(content, fileName) {
-    return IFCParserCore.parseIFCContent(content, fileName);
+    return IFCParserCore.parseIFCContent(IFCText.isBlob(content) ? await content.arrayBuffer() : content, fileName, { skipGeometry });
 }
 
 // Validation Logic
@@ -2376,14 +2372,11 @@ async function confirmIfcSelection() {
         try {
             const files = [];
             const meta = ifcStorageData || ifcMetadata;
-            const decoder = new TextDecoder('utf-8');
             for (const fileId of selectedIfcFiles) {
                 const fileMetadata = meta && meta.files && meta.files[fileId];
                 if (!fileMetadata) continue;
-                const buf = await window.BIMStorage.backend.getFileContent('ifc', fileId);
-                if (buf) {
-                    // IFC content is text; folder backend returns ArrayBuffer — decode.
-                    const fileContent = (buf instanceof ArrayBuffer) ? decoder.decode(buf) : buf;
+                const fileContent = await window.BIMStorage.getFileSource('ifc', fileId);
+                if (fileContent) {
                     files.push({
                         ...fileMetadata,
                         content: fileContent
@@ -2436,7 +2429,7 @@ async function confirmIfcSelection() {
                     });
 
                     // Stored content is gzipped; decompress (legacy data passes through).
-                    const fileContent = await window.Compression.decompress(rawContent);
+                    const fileContent = await window.Compression.decompressToSource(rawContent);
 
                     if (fileContent) {
                         files.push({
@@ -2954,8 +2947,9 @@ async function validateAll() {
             };
 
             // Process IFC files in parallel (max 4 concurrent)
-            const maxConcurrent = Math.min(4, navigator.hardwareConcurrency || 4);
             const ifcFiles = group.ifcFiles;
+            // Files too long for a string would run out of memory next to each other.
+            const maxConcurrent = ifcFiles.some(file => !IFCText.isText(file.content)) ? 1 : Math.min(4, navigator.hardwareConcurrency || 4);
 
             // Helper function to process single IFC file
             async function processIfcFile(ifcFile) {
@@ -2972,8 +2966,8 @@ async function validateAll() {
                 }
 
                 // Parse IFC file
-                const entities = await parseIFCFileAsync(ifcFile.content, ifcFile.name);
-                const ifcSchema = IFCParserCore.detectSchema(ifcFile.content);
+                const entities = await parseIFCFileAsync(ifcFile.content, ifcFile.name, idsData.specifications);
+                const ifcSchema = IFCParserCore.detectSchema(await IFCText.head(ifcFile.content));
                 ifcFile.schema = ifcSchema;
                 if (!entities || entities.length === 0) {
                     console.warn('No entities in IFC file:', ifcFile.name);

@@ -30,7 +30,7 @@
         if (backend.kind !== 'localFolder') return { ok: false, reason: 'unsupported_backend' };
 
         // Folder mode: dialog + backend write
-        const contentSize = (typeof content === 'string') ? content.length : (content.byteLength || 0);
+        const contentSize = IFCText.sizeOf(content);
         const choice = await window.BIMSaveToFolderDialog.open({
             fileName: name, folderPath, contentSize, type
         });

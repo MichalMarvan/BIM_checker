@@ -221,9 +221,9 @@ class ValidationOrchestrator {
         });
 
         // Parse IFC file
-        const entities = await this._parseIFC(file);
+        const entities = await this._parseIFC(file, specifications);
         const ifcSchema = (typeof IFCParserCore !== 'undefined' && file.content)
-            ? IFCParserCore.detectSchema(file.content)
+            ? IFCParserCore.detectSchema(await IFCText.head(file.content))
             : (file.schema || 'UNKNOWN');
 
         this._updateProgress(fileId, {
@@ -258,10 +258,10 @@ class ValidationOrchestrator {
      * Parse IFC file
      * @private
      */
-    async _parseIFC(file) {
+    async _parseIFC(file, specifications) {
         // Use the existing parseIFCFileAsync function
         if (typeof parseIFCFileAsync === 'function') {
-            return await parseIFCFileAsync(file.content, file.name);
+            return await parseIFCFileAsync(file.content, file.name, specifications);
         }
 
         // Fallback - should not happen in production

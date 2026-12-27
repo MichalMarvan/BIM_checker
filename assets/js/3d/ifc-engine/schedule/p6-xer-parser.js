@@ -97,7 +97,7 @@ export function parseP6Xer(xerText, opts = {}) {
     const name = o.task_name;
     const start = isoDate(o.target_start_date || o.early_start_date);
     const end = isoDate(o.target_end_date || o.early_end_date);
-    if (!id || !name || !start || !end) continue;
+    if (!id || !name || !start || !end || end < start) continue;
     tasks.push({
       id, name,
       parentId: o.wbs_id || null,

@@ -263,14 +263,16 @@ function emitIfcRecord(rec, onRecord) {
  * takže parseIFCAsync může mezi dávkami pustit UI (progress) bez rozdělení textu na řádky.
  */
 class IfcRecordScanner {
-    constructor(text) {
+    /** @param {boolean} [inData] - the text continues a DATA section (next piece of a long file) */
+    constructor(text, inData = false) {
         this.text = text || '';
         this.scanRe = /['/;]/g;
         this.recordText = '';
-        this.done = false;
-        const dataMatch = IFC_DATA_SECTION_RE.exec(this.text);
-        this.segStart = dataMatch ? dataMatch.index + dataMatch[0].length : this.text.length;
-        this.done = !dataMatch;
+        this.ended = false;
+        const dataMatch = inData ? null : IFC_DATA_SECTION_RE.exec(this.text);
+        this.inData = inData || Boolean(dataMatch);
+        this.segStart = dataMatch ? dataMatch.index + dataMatch[0].length : (inData ? 0 : this.text.length);
+        this.done = !this.inData;
         this.scanRe.lastIndex = this.segStart;
     }
 
@@ -318,6 +320,7 @@ class IfcRecordScanner {
                 if (rec === '' || rec.charCodeAt(0) !== 35 /* # */) {
                     if (/^ENDSEC$/i.test(rec)) {
                         this.done = true;
+                        this.ended = true;
                         break;
                     }
                     continue;
@@ -382,8 +385,9 @@ function collectIfcEntities(content) {
 
 /**
  * Check if file is valid IFC and detect encryption
+ * @param {boolean} [whole] - false when content is only the beginning of the file
  */
-function validateIFCContent(content) {
+function validateIFCContent(content, whole = true) {
     // Check for encryption signatures
     if (content.includes('MSMAMARPCRYPT') || content.includes('AES/CBC')) {
         return {
@@ -402,7 +406,7 @@ function validateIFCContent(content) {
         };
     }
 
-    if (!content.includes('DATA;')) {
+    if (whole && !content.includes('DATA;')) {
         return {
             valid: false,
             error: 'invalid',
@@ -638,13 +642,13 @@ async function parseIFCAsync(content, fileName, fileIndex, totalFiles, fileId = 
 
     try {
         // === VALIDATION ===
-        const validation = validateIFCContent(content);
+        const validation = validateIFCContent(await IFCText.head(content), IFCText.isText(content));
         if (!validation.valid) {
             throw new Error(validation.message);
         }
 
         // === LARGE FILE WARNING ===
-        const fileSize = content.length;
+        const fileSize = IFCText.sizeOf(content);
         let skippedEntities = 0;
 
         if (fileSize > VERY_LARGE_FILE_THRESHOLD) {
@@ -678,7 +682,7 @@ async function parseIFCAsync(content, fileName, fileIndex, totalFiles, fileId = 
         window.updateProgress(0, `${i18n.t('validator.loading.parsingIfcNum')} ${fileIndex}/${totalFiles}: ${fileName} - ${i18n.t('viewer.phase1')}`);
 
         const SCAN_STEP = 2 * 1024 * 1024;
-        const scanner = new IfcRecordScanner(content);
+        const own = IFCText.isText(content) ? text => text : IFCText.detach;
         const onRecord = rec => {
             const parsed = parseEntityFast(rec);
             if (!parsed) {
@@ -687,16 +691,28 @@ async function parseIFCAsync(content, fileName, fileIndex, totalFiles, fileId = 
             if (parsed.skipped) {
                 skippedEntities++;
             } else {
-                entityMap.set(parsed.id, { id: parsed.id, type: parsed.type, params: parsed.params });
+                entityMap.set(own(parsed.id), { id: own(parsed.id), type: parsed.type, params: own(parsed.params) });
             }
         };
 
-        for (let limit = scanner.position + SCAN_STEP; scanner.scan(onRecord, limit); limit += SCAN_STEP) {
-            const done = Math.min(scanner.position, fileSize);
-            const progress = (done / Math.max(fileSize, 1)) * 25;
-            window.updateProgress(progress, `${i18n.t('validator.loading.parsingIfcNum')} ${fileIndex}/${totalFiles}: ${fileName} - ${i18n.t('viewer.phase1')} (${Math.round(progress * 4)} %)`);
+        let read = 0;
+        let scanner = null;
+        for await (const piece of IFCText.read(content)) {
+            scanner = new IfcRecordScanner(piece, scanner?.inData);
+            for (let limit = scanner.position + SCAN_STEP; scanner.scan(onRecord, limit); limit += SCAN_STEP) {
+                const done = Math.min(read + scanner.position, fileSize);
+                const progress = (done / Math.max(fileSize, 1)) * 25;
+                window.updateProgress(progress, `${i18n.t('validator.loading.parsingIfcNum')} ${fileIndex}/${totalFiles}: ${fileName} - ${i18n.t('viewer.phase1')} (${Math.round(progress * 4)} %)`);
 
-            await new Promise(resolve => setTimeout(resolve, 0));
+                await new Promise(resolve => setTimeout(resolve, 0));
+            }
+            read += piece.length;
+            if (scanner.ended) {
+                break;
+            }
+        }
+        if (!scanner?.inData) {
+            throw new Error(i18n.t('viewer.error.noDataSection'));
         }
 
         // Log optimization stats
@@ -764,6 +780,7 @@ async function parseIFCAsync(content, fileName, fileIndex, totalFiles, fileId = 
         // Phase 4: Build final data
         window.updateProgress(60, `${i18n.t('validator.loading.parsingIfcNum')} ${fileIndex}/${totalFiles}: ${fileName} - ${i18n.t('viewer.phase4')}`);
         let processedEntities = 0;
+        const setsOfObject = window.PropertySetIndex.build(relDefinesMap);
 
         for (let i = 0; i < entities.length; i += CHUNK_SIZE) {
             const chunk = entities.slice(i, i + CHUNK_SIZE);
@@ -780,13 +797,10 @@ async function parseIFCAsync(content, fileName, fileIndex, totalFiles, fileId = 
                     if (guid) {
                         const propertySets = {};
 
-                        for (const [relId, rel] of relDefinesMap) {
-                            if (rel.relatedObjects && rel.relatedObjects.includes(id)) {
-                                const psetId = rel.relatingPropertyDefinition;
-                                if (propertySetMap.has(psetId)) {
-                                    const pset = propertySetMap.get(psetId);
-                                    propertySets[pset.name] = pset.properties;
-                                }
+                        for (const psetId of window.PropertySetIndex.getPropertySetIds(setsOfObject, id)) {
+                            const pset = propertySetMap.get(psetId);
+                            if (pset) {
+                                propertySets[pset.name] = pset.properties;
                             }
                         }
 
@@ -860,6 +874,16 @@ async function parseIFCAsync(content, fileName, fileIndex, totalFiles, fileId = 
 function buildSpatialTree(entityMap, aggregatesMap, containedInSpatialMap) {
     const spatialTree = [];
     const processedNodes = new Set();
+    // Parts first, then contained elements, as they are listed in the file.
+    const childrenOf = new Map();
+    for (const relations of [aggregatesMap, containedInSpatialMap]) {
+        for (const { parent, children } of relations.values()) {
+            if (!childrenOf.has(parent)) {
+                childrenOf.set(parent, []);
+            }
+            childrenOf.get(parent).push(...children);
+        }
+    }
 
     function buildNode(entityId) {
         if (processedNodes.has(entityId)) {
@@ -879,25 +903,10 @@ function buildSpatialTree(entityMap, aggregatesMap, containedInSpatialMap) {
             children: []
         };
 
-        for (const [relId, rel] of aggregatesMap) {
-            if (rel.parent === entityId) {
-                rel.children.forEach(childId => {
-                    const childNode = buildNode(childId);
-                    if (childNode) {
-                        node.children.push(childNode);
-                    }
-                });
-            }
-        }
-
-        for (const [relId, rel] of containedInSpatialMap) {
-            if (rel.parent === entityId) {
-                rel.children.forEach(childId => {
-                    const childNode = buildNode(childId);
-                    if (childNode) {
-                        node.children.push(childNode);
-                    }
-                });
+        for (const childId of childrenOf.get(entityId) || []) {
+            const childNode = buildNode(childId);
+            if (childNode) {
+                node.children.push(childNode);
             }
         }
 

@@ -88,11 +88,19 @@ window.Compression = (function() {
         return new Uint8Array(buffer);
     }
 
+    /** Bytes of a stored record; large ones are kept as a Blob. */
+    async function _viewOf(stored) {
+        if (typeof Blob !== 'undefined' && stored instanceof Blob) {
+            return new Uint8Array(await stored.arrayBuffer());
+        }
+        return stored instanceof ArrayBuffer ? new Uint8Array(stored) : stored;
+    }
+
     async function decompress(bytes) {
         if (bytes === null || bytes === undefined) return '';
         if (typeof bytes === 'string') return bytes;
 
-        const view = bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : bytes;
+        const view = await _viewOf(bytes);
 
         if (!isGzipped(view)) {
             return new TextDecoder('utf-8').decode(view);
@@ -122,14 +130,19 @@ window.Compression = (function() {
         return _assertNotTruncated(view, await blob.text());
     }
 
-    // gzip's last 4 bytes hold the uncompressed size (mod 2^32). Chromium
+    // gzip's last 4 bytes hold the uncompressed size (mod 2^32).
+    function _unpackedSize(view) {
+        return new DataView(view.buffer, view.byteOffset + view.byteLength - 4, 4).getUint32(0, true);
+    }
+
+    // Chromium
     // returns '' without an exception when the text exceeds V8's string limit;
     // surface that instead of handing callers an empty file.
     function _assertNotTruncated(view, text) {
         if (text.length > 0 || view.byteLength < 8) {
             return text;
         }
-        const isize = new DataView(view.buffer, view.byteOffset + view.byteLength - 4, 4).getUint32(0, true);
+        const isize = _unpackedSize(view);
         if (isize > 0) {
             const err = new Error(`Decompressed content (${isize} bytes) is too large for a JS string; use Compression.decompressToBytes`);
             err.code = 'TEXT_TOO_LARGE';
@@ -151,7 +164,7 @@ window.Compression = (function() {
             return new TextEncoder().encode(bytes);
         }
 
-        const view = bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : bytes;
+        const view = await _viewOf(bytes);
         if (!isGzipped(view)) {
             return view;
         }
@@ -176,6 +189,26 @@ window.Compression = (function() {
         return new Uint8Array(await new Response(stream).arrayBuffer());
     }
 
+    /**
+     * Stored IFC as text, or as a Blob when it would be too long for a string
+     * (see ifc-text.js, IFCText reads both).
+     */
+    async function decompressToSource(stored, maxBytes = IFCText.MAX_TEXT_BYTES) {
+        if (stored === null || stored === undefined || typeof stored === 'string') {
+            return stored ?? '';
+        }
+        const view = await _viewOf(stored);
+        const packed = isGzipped(view);
+        const size = packed ? Math.max(view.byteLength, _unpackedSize(view)) : view.byteLength;
+        if (size <= maxBytes) {
+            return await decompress(view);
+        }
+        if (!packed) {
+            return new Blob([view]);
+        }
+        return await new Response(new Blob([view]).stream().pipeThrough(new DecompressionStream('gzip'))).blob();
+    }
+
     function _decompressViaWorkerForTest(bytes) {
         const view = bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : bytes;
         const p = _decompressInWorker(view);
@@ -183,5 +216,5 @@ window.Compression = (function() {
         return p;
     }
 
-    return { compress, decompress, decompressToBytes, isGzipped, isSupported, _decompressViaWorkerForTest };
+    return { compress, decompress, decompressToBytes, decompressToSource, isGzipped, isSupported, _decompressViaWorkerForTest };
 })();

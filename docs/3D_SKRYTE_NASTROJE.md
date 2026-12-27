@@ -31,6 +31,11 @@ Tlačítko Orbit zmizelo, otáčení funguje vždy. „Zeptej se“ je teď v Hl
 ## Co není ověřené
 
 - Plynulost na skutečné grafické kartě. Zkoušelo se jen se softwarovým WebGL.
-- Import harmonogramu z MS Projectu a Primavery na skutečných souborech.
-- Otevření exportu 3D Tiles v Cesiu. Ověřen je výpočet polohy a obsah ZIPu.
-- Přesnost GPS proti zaměřenému bodu. Odchylku převodu ze S-JTSK odhaduji na jednotky metrů.
+
+## Ověřeno v praxi (27. 12. 2026)
+
+- Harmonogramy: veřejné exporty z MS Projectu 2003 a 2019 a z Primavery 8.2 až 20.12, počet úkolů sedí. Česká jména
+  z Primavery a Excelu se čtou správně i v kódování Windows.
+- 3D Tiles: export mostu D214 otevřen v CesiumJS 1.148 bez chyb a na správném místě.
+- GPS: převod ze S-JTSK porovnán se 154 trigonometrickými body ČÚZK. Polovina má odchylku do 16 cm, 95 % do 46 cm,
+  nejhorší 71 cm.

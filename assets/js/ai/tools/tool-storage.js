@@ -20,7 +20,6 @@ function _localFolderBackend() {
     return (b && b.kind === 'localFolder') ? b : null;
 }
 
-const _contentToText = helpers.contentToText;
 
 export function summarizeIDS(ids) {
     const out = {};
@@ -313,7 +312,7 @@ export async function download_file(args) {
     await window.BIMStorage.init();
     const file = await window.BIMStorage.getFile(args.type, args.name);
     if (!file) return { error: 'not_found' };
-    const content = await window.BIMStorage.getFileContent(args.type, file.id);
+    const content = await window.BIMStorage.getFileBytes(args.type, file.id);
     const blob = new Blob([content], { type: args.type === 'ifc' ? 'text/plain' : 'application/xml' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -338,13 +337,15 @@ export async function get_file_snippet(args) {
     await window.BIMStorage.init();
     const file = await window.BIMStorage.getFile(args.type, args.name);
     if (!file) return { error: 'not_found' };
-    const content = _contentToText(await window.BIMStorage.getFileContent(args.type, file.id));
-    const truncated = content.length > maxBytes;
+    const source = await window.BIMStorage.getFileSource(args.type, file.id);
+    const content = await window.IFCText.head(source);
+    const totalBytes = window.IFCText.sizeOf(source);
+    const truncated = totalBytes > maxBytes;
     return {
         name: args.name,
         snippet: truncated ? content.slice(0, maxBytes) : content,
         truncated,
-        totalBytes: content.length
+        totalBytes
     };
 }
 
@@ -357,7 +358,7 @@ export async function get_file_summary(args) {
     await window.BIMStorage.init();
     const file = await window.BIMStorage.getFile(args.type, args.name);
     if (!file) return { error: 'not_found' };
-    const content = _contentToText(await window.BIMStorage.getFileContent(args.type, file.id));
+    const content = await window.BIMStorage.getFileSource(args.type, file.id);
     const out = {
         name: args.name,
         size: file.size,
@@ -368,14 +369,10 @@ export async function get_file_summary(args) {
             out.warning = 'IFCParserCore not available — entity counts skipped';
             return out;
         }
-        const entities = window.IFCParserCore.parseIFCContent(content, args.name) || [];
-        const counts = {};
-        for (const e of entities) {
-            const t = (e.entity || '').toUpperCase();
-            counts[t] = (counts[t] || 0) + 1;
-        }
-        out.entityCount = entities.length;
-        out.topTypes = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([n, c]) => ({ name: n, count: c }));
+        const counts = window.IFCParserCore.countTypes(window.IFCText.isBlob(content) ? await content.arrayBuffer() : content);
+        const entities = [...counts].filter(([type]) => type.startsWith('IFC'));
+        out.entityCount = entities.reduce((sum, [, count]) => sum + count, 0);
+        out.topTypes = entities.sort((a, b) => b[1] - a[1]).slice(0, 10).map(([n, c]) => ({ name: n, count: c }));
     } else {
         if (typeof window.parseIDS === 'undefined') {
             out.warning = 'parseIDS not available — spec count skipped';

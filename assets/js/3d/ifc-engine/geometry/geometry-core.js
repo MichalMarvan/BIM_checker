@@ -22,14 +22,13 @@ import {
   shellBasedSurfaceModelToGeometry,
   polygonalFaceSetToGeometry,
   extrudedAreaSolidToGeometry,
-  revolvedAreaSolidToGeometry,
-  sweptDiskSolidToGeometry,
   resolveMappedItem,
 } from './mesh-types.js';
+import { revolvedAreaSolidToGeometry, sweptAreaSolidToGeometry, sweptDiskSolidToGeometry, taperedExtrusionToGeometry } from './lofted-solids.js';
 import { sectionedSolidHorizontalToGeometry } from './sectioned-solid.js';
 import { booleanRoot, cutOpenings, evaluateBoolean, openingsOf } from './boolean-tree.js';
 import { fixedReferenceSweptAreaSolidToGeometry, triangulatedIrregularNetworkToGeometry } from './swept-extra.js';
-import { advancedBrepToGeometry, faceBasedSurfaceModelToGeometry, csgPrimitiveToGeometry } from './advanced-brep.js';
+import { advancedBrepToGeometry, boundedSurfaceToGeometry, faceBasedSurfaceModelToGeometry, csgPrimitiveToGeometry } from './advanced-brep.js';
 import { parseRef, parseRefList } from './step-helpers.js';
 
 /**
@@ -78,20 +77,37 @@ function buildLeafGeometryUncached(entityIndex, itemExpressId) {
       return polygonalFaceSetToGeometry(entityIndex, itemExpressId);
     case 'IFCEXTRUDEDAREASOLID':
       return extrudedAreaSolidToGeometry(entityIndex, itemExpressId);
+    case 'IFCEXTRUDEDAREASOLIDTAPERED':
+      return taperedExtrusionToGeometry(entityIndex, itemExpressId);
     case 'IFCREVOLVEDAREASOLID':
+    case 'IFCREVOLVEDAREASOLIDTAPERED':
       return revolvedAreaSolidToGeometry(entityIndex, itemExpressId);
     case 'IFCSWEPTDISKSOLID':
+    case 'IFCSWEPTDISKSOLIDPOLYGONAL':
       return sweptDiskSolidToGeometry(entityIndex, itemExpressId);
     case 'IFCSECTIONEDSOLIDHORIZONTAL':
       return sectionedSolidHorizontalToGeometry(entityIndex, itemExpressId);
     case 'IFCFIXEDREFERENCESWEPTAREASOLID':
-      return fixedReferenceSweptAreaSolidToGeometry(entityIndex, itemExpressId);
+      return fixedReferenceSweptAreaSolidToGeometry(entityIndex, itemExpressId) || sweptAreaSolidToGeometry(entityIndex, itemExpressId);
+    case 'IFCSURFACECURVESWEPTAREASOLID':
+    case 'IFCDIRECTRIXDERIVEDREFERENCESWEPTAREASOLID':
+      return sweptAreaSolidToGeometry(entityIndex, itemExpressId);
     case 'IFCTRIANGULATEDIRREGULARNETWORK':
       return triangulatedIrregularNetworkToGeometry(entityIndex, itemExpressId);
+    case 'IFCFACETEDBREPWITHVOIDS':
+    case 'IFCADVANCEDBREPWITHVOIDS':
     case 'IFCADVANCEDBREP':
       return advancedBrepToGeometry(entityIndex, itemExpressId);
     case 'IFCFACEBASEDSURFACEMODEL':
       return faceBasedSurfaceModelToGeometry(entityIndex, itemExpressId);
+    case 'IFCCURVEBOUNDEDPLANE':
+    case 'IFCCURVEBOUNDEDSURFACE':
+    case 'IFCRECTANGULARTRIMMEDSURFACE':
+    case 'IFCBSPLINESURFACEWITHKNOTS':
+    case 'IFCRATIONALBSPLINESURFACEWITHKNOTS':
+    case 'IFCFACESURFACE':
+    case 'IFCADVANCEDFACE':
+      return boundedSurfaceToGeometry(entityIndex, itemExpressId);
     case 'IFCCSGSOLID':
       return booleanRoot(entityIndex, itemExpressId)
         ? evaluateBoolean(entityIndex, itemExpressId, buildLeafGeometryUncached)?.geometry || null

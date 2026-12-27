@@ -5,7 +5,8 @@
 - 3D geometrická podpora není totožná s datovou podporou IFC schématu. Obecné
   CSG se může zobrazit aproximovaně prvním operandem a nepodporované položky se
   reportují v diagnostice modelu.
-- Velmi velké IFC soubory jsou omezené pamětí a GPU konkrétního zařízení.
+- Soubory nad 256 MiB se čtou po částech, pevný strop aplikace nemá. Velmi
+  velké IFC soubory jsou omezené pamětí a GPU konkrétního zařízení.
   Výkonové prahy jsou budgety, nikoli garance pro každý exportér.
 - File System Access API není univerzální; IndexedDB je fallback.
 - Offline jádro nezahrnuje online mapové dlaždice, bSDD/EPSG, vzdálené AI ani

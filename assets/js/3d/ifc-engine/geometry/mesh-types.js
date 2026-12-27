@@ -7,7 +7,8 @@
 import * as THREE from '../../../vendor/three/three.module.js';
 import { splitParams } from '../parser/step-parser.js';
 import { roundCorners, thickenPolyline, polygonInside, polygonsApart } from './profile-outline.js';
-import { parseRef, parseRefList, parsePointList } from './step-helpers.js';
+import { parseRef, parseRefList, parsePointList, planeAngleScale } from './step-helpers.js';
+import { curve, curvePoints } from './curves.js';
 
 // -------------------- shared parsers --------------------
 
@@ -217,6 +218,18 @@ function pushTriangulatedPolygon(polygon, positions, indices) {
   for (const i of tris) indices.push(baseIndex + i);
 }
 
+function polygonArea(polygon) {
+  let x = 0, y = 0, z = 0;
+  const [ox, oy, oz] = polygon[0];
+  for (let i = 1; i < polygon.length - 1; i++) {
+    const [ax, ay, az] = polygon[i], [bx, by, bz] = polygon[i + 1];
+    x += (ay - oy) * (bz - oz) - (az - oz) * (by - oy);
+    y += (az - oz) * (bx - ox) - (ax - ox) * (bz - oz);
+    z += (ax - ox) * (by - oy) - (ay - oy) * (bx - ox);
+  }
+  return Math.hypot(x, y, z) / 2;
+}
+
 /**
  * Triangulate a polygon with one or more holes (voids). Used by
  * IfcIndexedPolygonalFaceWithVoids and IfcFaceBound chains where the same
@@ -305,6 +318,8 @@ function appendClosedShell(entityIndex, shellId, positions, indices) {
     const faceParts = splitParams(face.params);
     const boundRefs = parseRefList(faceParts[0]);
 
+    let outer = null;
+    const inner = [];
     for (const boundRef of boundRefs) {
       const bound = entityIndex.byExpressId(boundRef);
       if (!bound) continue;
@@ -326,12 +341,20 @@ function appendClosedShell(entityIndex, shellId, positions, indices) {
         if (coords.length === 3) polygon.push(coords);
       }
       if (orientation === '.F.') polygon.reverse();
-      pushTriangulatedPolygon(polygon, positions, indices);
+      if (polygon.length < 3) continue;
+      if (bound.type === 'IFCFACEOUTERBOUND' && !outer) outer = polygon;
+      else inner.push(polygon);
     }
+    if (!outer && inner.length > 0) {
+      // Without a marked outer bound it is the largest one.
+      outer = inner.reduce((a, b) => (polygonArea(b) > polygonArea(a) ? b : a));
+      inner.splice(inner.indexOf(outer), 1);
+    }
+    if (outer) pushTriangulatedPolygonWithHoles(outer, inner, positions, indices);
   }
 }
 
-function geometryFromPositionsIndices(positions, indices) {
+export function geometryFromPositionsIndices(positions, indices) {
   if (positions.length === 0) return null;
   // Float32 has ~7 significant decimal digits. IFC exports from Civil 3D bake
   // absolute world coordinates (e.g., S-JTSK X≈-751620.99428...) directly into
@@ -970,10 +993,27 @@ function resolveIndexedColourMap(entityIndex, colourMapEntity) {
 const CIRCLE_SEGMENTS = 32;
 
 /**
+ * Tangent of a slope given as a plane angle. IFC does not say where a sloped
+ * flange has its nominal thickness; the profile standards measure it at a
+ * quarter of the width of I and T sections and in the middle of U and L ones.
+ */
+function slopeTangent(entityIndex, raw) {
+  const angle = parseFloatScalar(raw) * planeAngleScale(entityIndex);
+  return angle > 0 && angle < Math.PI / 4 ? Math.tan(angle) : 0;
+}
+
+/** Intersection of the lines ab and cd. */
+function linesMeet(a, b, c, d) {
+  const u = [b[0] - a[0], b[1] - a[1]], v = [d[0] - c[0], d[1] - c[1]];
+  const t = ((c[0] - a[0]) * v[1] - (c[1] - a[1]) * v[0]) / (u[0] * v[1] - u[1] * v[0]);
+  return [a[0] + u[0] * t, a[1] + u[1] * t];
+}
+
+/**
  * Build a 2D polygon (array of [x, y]) from various IfcProfileDef subtypes.
  * Returns { outer: [[x,y]...], holes: [[[x,y]...], ...] } or null.
  */
-function resolveProfilePoints(entityIndex, profileId) {
+export function resolveProfilePoints(entityIndex, profileId) {
   const profile = entityIndex.byExpressId(profileId);
   if (!profile) return null;
   const parts = splitParams(profile.params);
@@ -1046,11 +1086,12 @@ function resolveProfilePoints(entityIndex, profileId) {
       const tf = parseFloatScalar(parts[6]); // flange thickness
       if (!bf || !h || !tw || !tf) return null;
       const hx = bf / 2, hy = h / 2, hw = tw / 2;
-      const yi = hy - tf;
+      const slope = slopeTangent(entityIndex, parts[9]);
+      const edgeY = hy - tf + slope * hx / 2, webY = hy - tf - slope * (hx / 2 - hw);
       const outer = [
-        [-hx, -hy], [hx, -hy], [hx, -yi], [hw, -yi],
-        [hw,  yi], [hx,  yi], [hx,  hy], [-hx,  hy],
-        [-hx, yi], [-hw, yi], [-hw, -yi], [-hx, -yi]
+        [-hx, -hy], [hx, -hy], [hx, -edgeY], [hw, -webY],
+        [hw, webY], [hx, edgeY], [hx, hy], [-hx, hy],
+        [-hx, edgeY], [-hw, webY], [-hw, -webY], [-hx, -edgeY]
       ];
       const fillet = parseFloatScalar(parts[7]), edge = parseFloatScalar(parts[8]);
       return { outer: apply2DProfilePosition(entityIndex, parts[2], roundCorners(outer, { 2: edge, 3: fillet, 4: fillet, 5: edge, 8: edge, 9: fillet, 10: fillet, 11: edge })), holes: [] };
@@ -1064,10 +1105,10 @@ function resolveProfilePoints(entityIndex, profileId) {
       // IFC4: střed souřadnic Position = střed obalového obdélníku profilu
       // (svislá stojina vlevo, vodorovná dole).
       const hx = w / 2, hy = h / 2;
-      const outer = [
-        [-hx, -hy], [hx, -hy], [hx, -hy + t],
-        [-hx + t, -hy + t], [-hx + t, hy], [-hx, hy]
-      ];
+      const slope = slopeTangent(entityIndex, parts[8]);
+      const flat = [hx, -hy + t - slope * hx], upright = [-hx + t - slope * hy, hy];
+      const root = linesMeet(flat, [0, -hy + t], upright, [-hx + t, 0]);
+      const outer = [[-hx, -hy], [hx, -hy], flat, root, upright, [-hx, hy]];
       const fillet = parseFloatScalar(parts[6]), edge = parseFloatScalar(parts[7]);
       return { outer: apply2DProfilePosition(entityIndex, parts[2], roundCorners(outer, { 2: edge, 3: fillet, 4: edge })), holes: [] };
     }
@@ -1082,9 +1123,12 @@ function resolveProfilePoints(entityIndex, profileId) {
       // (příruba nahoře v +y, stojina dolů). Ověřeno oraclem web-ifc na
       // beam-parametric-cross-section.ifc (posun o Depth/2 před opravou).
       const hx = bf / 2, hw = tw / 2, hy = h / 2;
+      const webSlope = slopeTangent(entityIndex, parts[10]), flangeSlope = slopeTangent(entityIndex, parts[11]);
+      const edgeY = hy - tf + flangeSlope * hx / 2, footX = hw - webSlope * hy;
+      const [rootX, rootY] = linesMeet([hx, edgeY], [0, edgeY - flangeSlope * hx], [footX, -hy], [hw, 0]);
       const outer = [
-        [-hx, hy - tf], [-hx, hy], [hx, hy], [hx, hy - tf],
-        [hw, hy - tf], [hw, -hy], [-hw, -hy], [-hw, hy - tf]
+        [-hx, edgeY], [-hx, hy], [hx, hy], [hx, edgeY],
+        [rootX, rootY], [footX, -hy], [-footX, -hy], [-rootX, rootY]
       ];
       const fillet = parseFloatScalar(parts[7]), edge = parseFloatScalar(parts[8]), webEdge = parseFloatScalar(parts[9]);
       return { outer: apply2DProfilePosition(entityIndex, parts[2], roundCorners(outer, { 0: edge, 3: edge, 4: fillet, 5: webEdge, 6: webEdge, 7: fillet })), holes: [] };
@@ -1140,10 +1184,12 @@ function resolveProfilePoints(entityIndex, profileId) {
       if (!h || !b || !tw || !tf) return null;
       const hx = b / 2, hy = h / 2;
       // C/U-channel: flanges open to the right (positive X)
+      const slope = slopeTangent(entityIndex, parts[9]);
+      const edgeY = hy - tf + slope * hx, webY = hy - tf - slope * (hx - tw);
       const outer = [
         [-hx, -hy], [hx, -hy],
-        [hx, -hy + tf], [-hx + tw, -hy + tf],
-        [-hx + tw, hy - tf], [hx, hy - tf],
+        [hx, -edgeY], [-hx + tw, -webY],
+        [-hx + tw, webY], [hx, edgeY],
         [hx, hy], [-hx, hy]
       ];
       const fillet = parseFloatScalar(parts[7]), edge = parseFloatScalar(parts[8]);
@@ -1176,19 +1222,24 @@ function resolveProfilePoints(entityIndex, profileId) {
       const tw = parseFloatScalar(parts[5]); // web thickness
       const tfb = parseFloatScalar(parts[6]); // bottom flange thickness
       const bt = parseFloatScalar(parts[8]); // top flange width
-      const tft = parseFloatScalar(parts[9]); // top flange thickness
+      const tft = parseFloatScalar(parts[9]) || tfb; // top flange thickness
       if (!bb || !h || !tw || !tfb || !bt || !tft) return null;
       const hxb = bb / 2, hxt = bt / 2, hy = h / 2, hw = tw / 2;
+      // IFC2x3 has the centre of gravity where IFC4 begins with edge radii and slopes.
+      const ifc4 = parts.length > 12;
+      const bottomSlope = ifc4 ? slopeTangent(entityIndex, parts[12]) : 0, topSlope = ifc4 ? slopeTangent(entityIndex, parts[14]) : 0;
+      const bottomEdgeY = -hy + tfb - bottomSlope * hxb / 2, bottomWebY = -hy + tfb + bottomSlope * (hxb / 2 - hw);
+      const topEdgeY = hy - tft + topSlope * hxt / 2, topWebY = hy - tft - topSlope * (hxt / 2 - hw);
       const outer = [
         [-hxb, -hy], [hxb, -hy],
-        [hxb, -hy + tfb], [hw, -hy + tfb],
-        [hw, hy - tft], [hxt, hy - tft],
+        [hxb, bottomEdgeY], [hw, bottomWebY],
+        [hw, topWebY], [hxt, topEdgeY],
         [hxt, hy], [-hxt, hy],
-        [-hxt, hy - tft], [-hw, hy - tft],
-        [-hw, -hy + tfb], [-hxb, -hy + tfb]
+        [-hxt, topEdgeY], [-hw, topWebY],
+        [-hw, bottomWebY], [-hxb, bottomEdgeY]
       ];
       const bottomFillet = parseFloatScalar(parts[7]), topFillet = parseFloatScalar(parts[10]);
-      const bottomEdge = parseFloatScalar(parts[11]), topEdge = parseFloatScalar(parts[13]);
+      const bottomEdge = ifc4 ? parseFloatScalar(parts[11]) : 0, topEdge = ifc4 ? parseFloatScalar(parts[13]) : 0;
       return { outer: apply2DProfilePosition(entityIndex, parts[2], roundCorners(outer, {
         2: bottomEdge, 3: bottomFillet, 4: topFillet, 5: topEdge, 8: topEdge, 9: topFillet, 10: bottomFillet, 11: bottomEdge
       })), holes: [] };
@@ -1287,33 +1338,6 @@ function apply2DProfilePosition(entityIndex, posRef, polygon) {
   ]);
 }
 
-/**
- * Plane-angle unit of the project (IfcUnitAssignment → .PLANEANGLEUNIT.) as a
- * factor to radians. Trimmed-curve parameters on IfcCircle / IfcEllipse are
- * expressed in this unit (buildingSMART "curve-parameters-in-degrees" uses
- * IFCCONVERSIONBASEDUNIT DEGREE). Cached on the index; defaults to 1.
- */
-function planeAngleScale(entityIndex) {
-  if (typeof entityIndex._planeAngleScale === 'number') return entityIndex._planeAngleScale;
-  let scale = 1;
-  for (const ua of entityIndex.byType('IFCUNITASSIGNMENT')) {
-    for (const ref of parseRefList(splitParams(ua.params)[0])) {
-      const unit = entityIndex.byExpressId(ref);
-      if (!unit || unit.type !== 'IFCCONVERSIONBASEDUNIT') continue;
-      // (Dimensions, UnitType, Name, ConversionFactor)
-      const uParts = splitParams(unit.params);
-      if ((uParts[1] || '').trim() !== '.PLANEANGLEUNIT.') continue;
-      const factor = entityIndex.byExpressId(parseRef(uParts[3]));
-      if (!factor || factor.type !== 'IFCMEASUREWITHUNIT') continue;
-      const m = /\(\s*([-+0-9.eE]+)\s*\)/.exec(splitParams(factor.params)[0] || '');
-      const v = m ? parseFloat(m[1]) : NaN;
-      if (Number.isFinite(v) && v > 0) scale = v;
-    }
-  }
-  entityIndex._planeAngleScale = scale;
-  return scale;
-}
-
 /** Parse an IfcTrimmingSelect list "(#12, IFCPARAMETERVALUE(90.))" → { pointId, param }. */
 function parseTrimmingSelect(raw) {
   const ptMatch = /#(\d+)/.exec(raw || '');
@@ -1342,7 +1366,8 @@ function placement2DFrame(entityIndex, posRef) {
  * IfcTrimmedCurve over IfcCircle / IfcEllipse / IfcLine → [[x,y],...] from
  * Trim1 to Trim2. SenseAgreement .F. walks the basis curve backwards.
  * Conic trims are angles (project plane-angle unit) or cartesian points —
- * MasterRepresentation picks which one wins when both are given.
+ * MasterRepresentation picks which one wins when both are given. Other basis
+ * curves give undefined.
  */
 function resolveTrimmedCurve2D(entityIndex, parts) {
   // (BasisCurve, Trim1, Trim2, SenseAgreement, MasterRepresentation)
@@ -1374,7 +1399,7 @@ function resolveTrimmedCurve2D(entityIndex, parts) {
     return sense ? [a, b] : [b, a];
   }
 
-  if (basis.type !== 'IFCCIRCLE' && basis.type !== 'IFCELLIPSE') return null;
+  if (basis.type !== 'IFCCIRCLE' && basis.type !== 'IFCELLIPSE') return undefined;
   // IFCCIRCLE(Position, Radius) / IFCELLIPSE(Position, SemiAxis1, SemiAxis2)
   const ra = parseFloatScalar(bParts[1]);
   const rb = basis.type === 'IFCELLIPSE' ? parseFloatScalar(bParts[2]) : ra;
@@ -1430,7 +1455,10 @@ function resolveCurvePoints2D(entityIndex, curveId, depth = 0) {
   if (!c) return null;
   const parts = splitParams(c.params);
 
-  if (c.type === 'IFCTRIMMEDCURVE') return resolveTrimmedCurve2D(entityIndex, parts);
+  if (c.type === 'IFCTRIMMEDCURVE') {
+    const points = resolveTrimmedCurve2D(entityIndex, parts);
+    if (points !== undefined) return points;
+  }
 
   if (c.type === 'IFCCOMPOSITECURVE') {
     // (Segments, SelfIntersect); segment = IfcCompositeCurveSegment(Transition, SameSense, ParentCurve)
@@ -1519,7 +1547,16 @@ function resolveCurvePoints2D(entityIndex, curveId, depth = 0) {
     return out;
   }
 
-  return null;
+  // Circles, ellipses and splines, closed ones without the repeated last point.
+  try {
+    const other = curve(entityIndex, curveId);
+    if (other.unbounded) return null;
+    const points = curvePoints(other).map(p => [p.x, p.y]);
+    if (other.periodic) points.pop();
+    return points;
+  } catch {
+    return null;
+  }
 }
 
 // -------------------- IfcExtrudedAreaSolid --------------------
@@ -1607,220 +1644,6 @@ export function extrudedAreaSolidToGeometry(entityIndex, expressId) {
   mergeVerticesInPlace(geom, 1e-4);
   computeCreasedVertexNormals(geom);
   geom.computeBoundingBox();
-  return geom;
-}
-
-/**
- * Revolve a 2D profile around an axis to produce a solid of revolution.
- *
- * IfcRevolvedAreaSolid attributes:
- *   SweptArea — profile (we reuse resolveProfilePoints)
- *   Position — IfcAxis2Placement3D (local frame)
- *   Axis — IfcAxis1Placement (revolution axis in local frame)
- *   Angle — IfcPlaneAngleMeasure in radians (full revolution = 2π)
- *
- * Implementation note: THREE.LatheGeometry revolves a 2D contour around the Y
- * axis. We rotate the profile so the local revolution axis becomes +Y, lathe
- * it, then rotate back and apply Position.
- */
-export function revolvedAreaSolidToGeometry(entityIndex, expressId) {
-  const entity = entityIndex.byExpressId(expressId);
-  if (!entity || entity.type !== 'IFCREVOLVEDAREASOLID') return null;
-  const parts = splitParams(entity.params);
-  const profileId = parseRef(parts[0]);
-  const positionId = parseRef(parts[1]);
-  const axisId = parseRef(parts[2]);
-  let angle = parseFloatScalar(parts[3]);
-  if (!Number.isFinite(angle) || angle === 0) angle = Math.PI * 2;
-  if (!profileId) return null;
-  const profile = resolveProfilePoints(entityIndex, profileId);
-  if (!profile || profile.more || profile.outer.length < 3) return null;
-
-  // Resolve revolution axis: IfcAxis1Placement(Location, Axis). Both live in
-  // the solid's Position frame; per spec the axis lies in the profile plane
-  // z=0. The LOCATION matters — Tekla revolves curved roof members about an
-  // axis 100+ m away from the profile (huge radius, small angle), so any
-  // shortcut that drops the axis position displaces the member by that much.
-  let axisOrigin = [0, 0, 0];
-  let axisDir = [0, 0, 1];
-  if (axisId) {
-    const ax = entityIndex.byExpressId(axisId);
-    if (ax && ax.type === 'IFCAXIS1PLACEMENT') {
-      const axParts = splitParams(ax.params);
-      const locId = parseRef(axParts[0]);
-      const dirId = parseRef(axParts[1]);
-      if (locId) axisOrigin = resolveCoords(entityIndex, locId) || axisOrigin;
-      if (dirId) axisDir = resolveCoords(entityIndex, dirId) || axisDir;
-    }
-  }
-
-  // Negative sweep = positive sweep about the flipped axis.
-  if (angle < 0) {
-    angle = -angle;
-    axisDir = [-(axisDir[0] || 0), -(axisDir[1] || 0), -(axisDir[2] || 0)];
-  }
-  if (angle > Math.PI * 2) angle = Math.PI * 2;
-  const fullTurn = Math.abs(angle - Math.PI * 2) < 1e-6;
-
-  const dir = new THREE.Vector3(axisDir[0] || 0, axisDir[1] || 0, axisDir[2] || 0);
-  if (dir.lengthSq() < 1e-12) dir.set(0, 0, 1);
-  dir.normalize();
-  const origin = new THREE.Vector3(axisOrigin[0] || 0, axisOrigin[1] || 0, axisOrigin[2] || 0);
-
-  // Orient loops so the shared wall-quad code emits consistent winding:
-  // outer CCW, holes CW. Also drop a duplicated closing point if present.
-  const dedupe = (pts) => {
-    if (pts.length > 1) {
-      const [fx, fy] = pts[0];
-      const [lx, ly] = pts[pts.length - 1];
-      if (Math.abs(fx - lx) < 1e-9 && Math.abs(fy - ly) < 1e-9) return pts.slice(0, -1);
-    }
-    return pts;
-  };
-  const signedArea = (pts) => {
-    let a = 0;
-    for (let i = 0; i < pts.length; i++) {
-      const [x1, y1] = pts[i];
-      const [x2, y2] = pts[(i + 1) % pts.length];
-      a += x1 * y2 - x2 * y1;
-    }
-    return a / 2;
-  };
-  const orient = (pts, ccw) => {
-    const p = dedupe(pts);
-    return (signedArea(p) > 0) === ccw ? p : [...p].reverse();
-  };
-  const outerLoop = orient(profile.outer, true);
-  if (outerLoop.length < 3) return null;
-  const holeLoops = (profile.holes || []).filter(h => h && h.length >= 3).map(h => orient(h, false));
-
-  // Ring transforms: rotate about the axis line by θ_i, then move to Position.
-  // Applied in doubles here; geometryFromPositionsIndices extracts the local
-  // origin before the Float32 conversion, which keeps precision even with the
-  // 100 m axis offsets.
-  const steps = Math.max(2, Math.min(96, Math.ceil((angle / (Math.PI * 2)) * 48)));
-  const posM = positionId ? placement3DToMatrix(entityIndex, positionId) : null;
-  const ringMats = [];
-  for (let i = 0; i <= steps; i++) {
-    const m = new THREE.Matrix4().makeTranslation(origin.x, origin.y, origin.z)
-      .multiply(new THREE.Matrix4().makeRotationAxis(dir, (angle * i) / steps))
-      .multiply(new THREE.Matrix4().makeTranslation(-origin.x, -origin.y, -origin.z));
-    if (posM) m.premultiply(posM);
-    ringMats.push(m);
-  }
-  const v = new THREE.Vector3();
-  const ringOf = (loop, m) => loop.map(([x, y]) => {
-    v.set(x, y, 0).applyMatrix4(m);
-    return [v.x, v.y, v.z];
-  });
-
-  const positions = [];
-  const indices = [];
-  for (const loop of [outerLoop, ...holeLoops]) {
-    const K = loop.length;
-    let prev = ringOf(loop, ringMats[0]);
-    for (let i = 1; i <= steps; i++) {
-      const cur = ringOf(loop, ringMats[i]);
-      const base = positions.length / 3;
-      for (const p of prev) positions.push(p[0], p[1], p[2]);
-      for (const p of cur) positions.push(p[0], p[1], p[2]);
-      for (let j = 0; j < K; j++) {
-        const j1 = (j + 1) % K;
-        const a0 = base + j, a1 = base + j1;
-        const b0 = base + K + j, b1 = base + K + j1;
-        indices.push(a0, b0, b1, a0, b1, a1);
-      }
-      prev = cur;
-    }
-  }
-  // End caps close the sweep for partial revolutions (material is DoubleSide,
-  // so cap orientation is forgiving).
-  if (!fullTurn) {
-    pushTriangulatedPolygonWithHoles(
-      ringOf(outerLoop, ringMats[0]), holeLoops.map(h => ringOf(h, ringMats[0])), positions, indices);
-    pushTriangulatedPolygonWithHoles(
-      ringOf(outerLoop, ringMats[steps]), holeLoops.map(h => ringOf(h, ringMats[steps])), positions, indices);
-  }
-
-  const geom = geometryFromPositionsIndices(positions, indices);
-  if (!geom) return null;
-  geom.computeBoundingBox();
-  return geom;
-}
-
-/**
- * Sweep a circular cross-section along a 3D directrix curve.
- *
- * IfcSweptDiskSolid(Directrix, Radius, InnerRadius, StartParam, EndParam)
- *   Directrix — IfcCurve subtype, here we support IfcPolyline (3D points)
- *   Radius — outer disk radius
- *   InnerRadius — optional (hollow tube)
- *
- * Used by Tekla / Revit for cables, conduits, handrails, pipework. We build a
- * THREE.TubeGeometry over the directrix points.
- */
-export function sweptDiskSolidToGeometry(entityIndex, expressId) {
-  const entity = entityIndex.byExpressId(expressId);
-  if (!entity || entity.type !== 'IFCSWEPTDISKSOLID') return null;
-  const parts = splitParams(entity.params);
-  const directrixId = parseRef(parts[0]);
-  const radius = parseFloatScalar(parts[1]);
-  if (!directrixId || !radius || radius <= 0) return null;
-
-  const directrix = entityIndex.byExpressId(directrixId);
-  if (!directrix) return null;
-  // Only IfcPolyline supported for now (most common in Tekla cable trays).
-  // IfcCompositeCurve / IfcTrimmedCurve fall through and return null.
-  const points3D = [];
-  if (directrix.type === 'IFCPOLYLINE') {
-    const pParts = splitParams(directrix.params);
-    const ptRefs = parseRefList(pParts[0]);
-    for (const r of ptRefs) {
-      const c = resolveCoords(entityIndex, r);
-      if (c && c.length >= 3) points3D.push(new THREE.Vector3(c[0], c[1], c[2]));
-      else if (c && c.length === 2) points3D.push(new THREE.Vector3(c[0], c[1], 0));
-    }
-  } else if (directrix.type === 'IFCINDEXEDPOLYCURVE') {
-    // 3D variant: IfcCartesianPointList3D referenced from IfcIndexedPolyCurve
-    const dParts = splitParams(directrix.params);
-    const ptListRef = parseRef(dParts[0]);
-    if (ptListRef) {
-      const ptList = entityIndex.byExpressId(ptListRef);
-      if (ptList && (ptList.type === 'IFCCARTESIANPOINTLIST3D' || ptList.type === 'IFCCARTESIANPOINTLIST2D')) {
-        const all = parsePointList(splitParams(ptList.params)[0]);
-        for (const p of all) {
-          points3D.push(new THREE.Vector3(p[0] || 0, p[1] || 0, p[2] || 0));
-        }
-      }
-    }
-  } else {
-    return null;
-  }
-  if (points3D.length < 2) return null;
-
-  // Subtract directrix centroid in double precision before TubeGeometry
-  // converts to Float32 internally. Civil 3D alignments / Tekla long cable
-  // trays often have IfcPolyline points at absolute world coords; without
-  // this step TubeGeometry would snap each tube cross-section onto a coarse
-  // Float32 grid and the pipe surface would look faceted / jagged.
-  let cx = 0, cy = 0, cz = 0;
-  for (const p of points3D) { cx += p.x; cy += p.y; cz += p.z; }
-  cx /= points3D.length; cy /= points3D.length; cz /= points3D.length;
-  for (const p of points3D) { p.x -= cx; p.y -= cy; p.z -= cz; }
-
-  let geom;
-  try {
-    const curve = new THREE.CatmullRomCurve3(points3D, false, 'catmullrom', 0.0);
-    const tubularSegments = Math.max(points3D.length * 4, 16);
-    geom = new THREE.TubeGeometry(curve, tubularSegments, radius, 16, false);
-  } catch (e) {
-    return null;
-  }
-  mergeVerticesInPlace(geom, 1e-4);
-  computeCreasedVertexNormals(geom);
-  geom.computeBoundingBox();
-  geom.userData = geom.userData || {};
-  geom.userData.localOrigin = [cx, cy, cz];
   return geom;
 }
 

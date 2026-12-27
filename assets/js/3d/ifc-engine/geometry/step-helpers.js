@@ -1,6 +1,8 @@
 // Shared STEP parsing helpers used across geometry modules.
 // Extracted in Phase 2 from duplicated copies in placement.js, mesh-types.js, geometry-core.js.
 
+import { splitParams } from '../parser/step-parser.js';
+
 /**
  * Parse a STEP entity reference like "#42" → 42, or "$"/"*" → null.
  */
@@ -51,4 +53,30 @@ export function parseWrappedNum(raw) {
   const n = parseFloat(inner);
   if (!Number.isFinite(n)) return null;
   return { value: n, type: m ? m[1] : null };
+}
+
+/**
+ * Plane-angle unit of the project (IfcUnitAssignment → .PLANEANGLEUNIT.) as a
+ * factor to radians. Parameters of conics and slopes of profiles are given in
+ * this unit. Cached on the index; defaults to 1.
+ */
+export function planeAngleScale(entityIndex) {
+  if (typeof entityIndex._planeAngleScale === 'number') return entityIndex._planeAngleScale;
+  let scale = 1;
+  for (const ua of entityIndex.byType?.('IFCUNITASSIGNMENT') || []) {
+    for (const ref of parseRefList(splitParams(ua.params)[0])) {
+      const unit = entityIndex.byExpressId(ref);
+      if (!unit || unit.type !== 'IFCCONVERSIONBASEDUNIT') continue;
+      // (Dimensions, UnitType, Name, ConversionFactor)
+      const uParts = splitParams(unit.params);
+      if ((uParts[1] || '').trim() !== '.PLANEANGLEUNIT.') continue;
+      const factor = entityIndex.byExpressId(parseRef(uParts[3]));
+      if (!factor || factor.type !== 'IFCMEASUREWITHUNIT') continue;
+      const m = /\(\s*([-+0-9.eE]+)\s*\)/.exec(splitParams(factor.params)[0] || '');
+      const v = m ? parseFloat(m[1]) : NaN;
+      if (Number.isFinite(v) && v > 0) scale = v;
+    }
+  }
+  entityIndex._planeAngleScale = scale;
+  return scale;
 }

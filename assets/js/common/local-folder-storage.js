@@ -213,12 +213,20 @@ class LocalFolderStorageBackend {
     }
 
     async getFileContent(type, fileId) {
+        return await (await this._openFile(type, fileId)).arrayBuffer();
+    }
+
+    async getFileSource(type, fileId) {
+        return await IFCText.fromBlob(await this._openFile(type, fileId));
+    }
+
+    async _openFile(type, fileId) {
         const record = this._fileCache.get(fileId)
             || Array.from(this._fileCache.values()).find(r => r.name === fileId && r.type === type);
         if (!record) throw new Error(`File not found in local folder: ${fileId}`);
         const file = await record.handle.getFile();
         this._readMtimes.set(record.path, file.lastModified);
-        return await file.arrayBuffer();
+        return file;
     }
 
     async getFileWithContent(type, nameOrId) {
