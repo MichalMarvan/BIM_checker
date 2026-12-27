@@ -1,0 +1,110 @@
+# IFC tabulka: mřížka a panel vlastností
+
+Datum: 27. 12. 2026 · Stav: **čeká na schválení** · Stránka: `pages/ifc-viewer-multi-file.html`
+
+## Cíl
+
+Rychle najít prvky, kterým chybí informace, a hromadně je doplnit, aby výsledkem byl správný IFC soubor.
+
+**Předpoklad (Michal nepotvrdil):** nejčastější prací je hromadné doplňování „Nevyplněno“ u skupin prvků. Opravy jednotlivých hodnot a kontrola toho, co chybí, mají fungovat také, ale rozložení se řídí hromadným doplňováním.
+
+## Proč
+
+Naměřeno 27. 12. 2026 v okně 1600 × 950:
+
+| | D214_SO112201 | D214_SO112402 |
+|---|---|---|
+| Prvků / vlastností | 202 / 56 | 3 539 / 53 |
+| Prázdné nebo „Nevyplněno“ | 72 % | 72 % |
+| Vlastnosti, kde se skutečné hodnoty liší | 25 | 10 |
+| Šířka tabulky | 10 224 px | 9 570 px |
+| Přechod na další stránku (500 řádků) | – | 655 ms |
+
+Hlavička při rolování zmizí, na obrazovku se vejde asi 9 řádků. Mezi prvky jsou vrstvy, osoby a aplikace.
+
+## Rozložení
+
+```
+┌ Domů   IFC tabulka   [most.ifc ×] [+ soubor]          ↶ ↷   12 změn  [Uložit IFC] ┐
+├ [Hledat…]  [Prvky ▾]  [Seskupit: typ prvku ▾]  [Sloupce ▾]  [Jen nevyplněné]      ┤
+├ Společné pro všechny: Status = Nový · DesignPhase = DUSP · … (19)                 ┤
+├───────────────────────────────────────────────────────┬───────────────────────────┤
+│ ☐ Název / prvek   │ Material ▾ 64 % │ Volume ▾ 100 % │ Vybráno: 48 prvků         │
+│ ▾ Nosná konstrukce (48)                               │ Hledat vlastnost…         │
+│ ☑ Pilota 1        │ beton           │ 12,4           │ ▾ CZ_S1                   │
+│ ☑ Pilota 2        │ Nevyplněno      │ 11,9           │   Material  [různé: 3]    │
+│ ▸ Odvodnění (31)                                      │   Reference [Nevyplněno]  │
+│                                                       │ [+ Přidat vlastnost]      │
+└───────────────────────────────────────────────────────┴───────────────────────────┘
+```
+
+Po načtení souboru se velká plocha pro nahrání zmenší na tlačítko v liště. Statistiky pod tabulkou se ruší, počty ukazuje lišta. Na šířce pod 1024 px se panel otevírá přes tabulku.
+
+## Chování
+
+### Zobrazení
+- Kreslí se jen viditelné řádky a sloupce, stránkování odpadá. Výška řádku je 32 px, dlouhá hodnota se zkrátí a celá je v popisku.
+- Hlavička i první sloupec stojí. První sloupec je název; když chybí, typ prvku a začátek GUID. GUID, typ, vrstva a soubor jsou běžné sloupce. Soubor se ukáže sám při dvou a více souborech.
+- Výchozí výběr **Prvky** ukazuje záznamy s platným GlobalId kromě typů prvků. **Vše** ukáže totéž co dnešní tabulka.
+- Sloupec, který má u zobrazených řádků všude stejnou hodnotu, se přesune do řádku „Společné pro všechny“. Klepnutím se vrátí do tabulky.
+- Zástupné hodnoty („Nevyplněno“, prázdná) jsou šedé a počítají se jako nevyplněné. Seznam zástupných slov jde upravit. Data v souboru se tím nemění.
+- Hlavička ukazuje název sady, vlastnost a podíl vyplněných prvků.
+- Filtr v hlavičce: seznam hodnot s počty, „jen nevyplněné“, rozsah u čísel. Filtry sloupců se sčítají a jsou vidět v liště.
+- Hledání zachová dnešní zápis včetně regulárních výrazů.
+- Seskupení podle typu, vrstvy, souboru nebo libovolné vlastnosti. Zaškrtnutí skupiny vybere její prvky.
+- Pořadí, šířka, skrytí a připnutí sloupců se pamatují. Rozložení jde uložit pod názvem.
+
+### Úpravy
+- Samostatný editační režim odpadá: dvojklik, Enter nebo psaní otevře buňku, Escape úpravu zruší.
+- **Panel** ukazuje vlastnosti vybraných prvků po sadách. Různé hodnoty hlásí jako „různé: 3“ a po rozbalení je vypíše s počty. Zápis platí pro všechny vybrané.
+- Volba „jen kde není vyplněno“ chrání hodnoty, které už někdo zadal.
+- „Přidat vlastnost“ nabízí názvy z načtených souborů a z oficiálních šablon buildingSMART. Přejmenování sady a vlastnosti je v nabídce u názvu.
+- Klávesy: šipky, Shift + šipky, Ctrl+C, Ctrl+V bloku z Excelu, Ctrl+D vyplnit dolů, Ctrl+Z a Ctrl+Y.
+- Vložení větší než vybraná oblast nebo mimo upravitelné sloupce se před zápisem ukáže k potvrzení.
+- Text zapsaný do čísla nebo hodnota mimo výčet se označí hned v buňce. Zápis do IFC ji totiž neodmítne, ale změní typ vlastnosti; dnes se to děje bez upozornění. Zapsat ji jde i tak, přehled změn na ni upozorní.
+
+### Uložení
+- „Změny“ otevře přehled: prvek, vlastnost, původní a nová hodnota; stejné změny jsou sloučené do jednoho řádku s počtem. Každou jde vrátit.
+- Uložení zapíše všechny změněné soubory, ne po jednom. Ukáže, co se zapsat nepodařilo a proč, a kde se změnil typ vlastnosti.
+- Rozdělané úpravy se průběžně ukládají v prohlížeči. Při dalším otevření stejného souboru se nabídne pokračování. Když se obsah souboru mezitím změnil, úpravy se nepoužijí samy a stránka to řekne.
+
+## Stavba
+
+Moduly v `assets/js/ifc/table/`, každý jde testovat samostatně:
+
+| Modul | Úkol | Závisí na |
+|---|---|---|
+| `edit-store.js` | jediné místo pro změny; krok zpět a vpřed; seznam změn | – |
+| `edit-drafts.js` | rozdělaná práce v IndexedDB podle souboru a otisku obsahu | `edit-store` |
+| `columns.js` | vyplněnost, společné hodnoty, zástupná slova, uložená rozložení | – |
+| `rows.js` | druh řádků, hledání, filtry, řazení, skupiny | `columns`, `table-values` |
+| `grid.js` | kreslení viditelné části, klávesy, výběr, schránka | jen vstupní data a události |
+| `property-panel.js` | společné vlastnosti výběru a hromadný zápis | `edit-store`, `columns` |
+| `changes-dialog.js` | přehled změn a uložení | `edit-store`, `IfcExport` |
+
+- **Zápis do IFC zůstává.** `edit-store` vydává stejný tvar změn, jaký dnes čte `IfcExport.applyChanges`.
+- Parser navíc předá typ hodnoty, jinak se nemění.
+- `ViewerState` zůstane jako most pro předání do 3D vieweru, strom a nastavení AI, dokud se nepřepojí.
+- Zobrazení nikdy nemění data prvků přímo; hodnotu buňky skládá z původní hodnoty a změny. Díky tomu jde krok zpět i přehled „původní → nová“.
+
+## Etapy
+
+Po každé etapě je stránka použitelná a jde vyzkoušet.
+
+1. **Mřížka:** zobrazení, sloupce, filtry, skupiny. Úpravy dočasně dnešními okny.
+2. **Úpravy:** `edit-store`, panel, přehled změn, rozdělaná práce. Stará okna se odstraní.
+3. **Práce jako v Excelu:** výběr oblasti, schránka, vyplnění dolů.
+4. **Dokončení:** čeština a angličtina, průvodce, nápověda, přístupnost, úklid starého kódu.
+
+## Ověření
+
+- Jednotkové testy modulů; úprava → uložení → nové načtení vrátí zadané hodnoty a nic jiného se nezmění.
+- Skutečné soubory D214_SO112201, D214_SO112402 a dva soubory najednou, snímky obrazovky a konzole.
+- Cíle: rolování 3 539 řádků na skutečné grafice aspoň 50 snímků/s; filtr a řazení do 100 ms; nejvýš 3 000 buněk na stránce; 50 000 řádků jde otevřít a rolovat.
+- Klávesnice a čtečky: role `grid`, kontrola přístupnosti bez závažných chyb.
+
+## Mimo rozsah
+
+- Načtení upraveného Excelu zpět, kontrola proti IDS přímo v tabulce: vhodné další kroky.
+- Mazání vlastností a sad: zápis do IFC to dnes neumí.
+- Úprava geometrie, vztahů a atributů prvku (Name, Tag).
