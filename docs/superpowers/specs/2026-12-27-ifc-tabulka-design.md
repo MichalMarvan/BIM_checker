@@ -54,10 +54,10 @@ Po načtení souboru se velká plocha pro nahrání zmenší na tlačítko v li�
 - Seskupení podle typu, vrstvy, souboru nebo libovolné vlastnosti. Zaškrtnutí skupiny vybere její prvky.
 - Pořadí, šířka, skrytí a připnutí sloupců se pamatují. Rozložení jde uložit pod názvem.
 
-### Porovnání souborů (návrh, čeká na schválení)
-- Přepínač „Porovnat soubory“ se nabídne při dvou a více souborech. Řádek je druh prvku, sloupce jsou vlastnosti a v buňce je pro každý soubor podíl vyplněných prvků.
-- Stejné prvky se poznají podle zvolené vlastnosti. Výchozí je `IfcCZElement`, když v souborech je, jinak typ prvku; jde zvolit i vrstvu nebo jinou vlastnost.
-- Zvýrazní se buňka, kde jeden soubor vlastnost vyplňuje a jiný ne. Volba „Jen rozdíly“ skryje ostatní.
+### Porovnání souborů (schváleno 28. 12. 2026)
+- Přepínač „Porovnat soubory“ se nabídne při dvou a více souborech. Řádek je vlastnost pod druhem prvku, sloupce jsou soubory a v buňce je podíl vyplněných prvků.
+- Podle čeho se poznají stejné prvky, vybírá uživatel z typu, vrstvy, názvu a všech vlastností. Nic není předepsané, protože se negrafické informace mění. Nabídka ukazuje, kolik společných hodnot soubory mají; poslední volba se pamatuje.
+- Zvýrazní se vlastnost, kterou jeden soubor vyplňuje a jiný ne, a slaběji ta, která je vyplněná jen u části prvků. Volba „Jen rozdíly“ skryje ostatní.
 - Druh prvku, který je jen v některém souboru, se ukáže zvlášť a za rozdíl se nepočítá.
 - Klepnutí na buňku otevře v tabulce dotčené prvky, kde jde hodnoty rovnou doplnit.
 - Porovnává se vyplněnost, ne shoda hodnot: třída betonu se u dvou mostů lišit smí. Hodnoty použité v každém souboru jsou v popisku buňky, aby byl vidět různý zápis téhož.

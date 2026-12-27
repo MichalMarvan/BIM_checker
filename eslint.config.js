@@ -80,6 +80,8 @@ export default [
                 IfcTableColumns: 'readonly',
                 IfcTableRows: 'readonly',
                 IfcTableGrid: 'readonly',
+                IfcTableCompare: 'readonly',
+                IfcTableCompareView: 'readonly',
                 // Phase 4: IFC parser worker
                 IFCParserCore: 'readonly',
                 // Phase 6: validation presets

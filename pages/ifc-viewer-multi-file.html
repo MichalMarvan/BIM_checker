@@ -191,6 +191,7 @@
                         <select id="groupSelect" class="control-select"></select>
                     </label>
                     <button type="button" class="btn btn-secondary" id="columnManagerBtn" data-i18n="viewer.columnManager">Sloupce</button>
+                    <button type="button" class="btn btn-secondary" id="compareBtn" data-i18n="viewer.compare.open" hidden>Porovnat soubory</button>
                     <label class="table-bar__field"><input type="checkbox" id="onlyUnfilled"> <span data-i18n="viewer.table.onlyUnfilled">Jen nevyplněné</span></label>
                     <button type="button" class="btn btn-secondary" id="clearFiltersBtn" data-i18n="viewer.clearFilters">Vymazat filtry</button>
                     <span class="table-bar__gap"></span>
@@ -198,6 +199,16 @@
                     <button type="button" class="btn btn-secondary" id="exportBtn" data-i18n="btn.export">Export CSV</button>
                     <button type="button" class="btn btn-primary" id="exportIfcBtn" disabled><span data-i18n="viewer.exportIfc">Uložit upravený IFC</span> <span id="editCount"></span></button>
                 </div>
+                <div class="compare-bar">
+                    <button type="button" class="btn btn-secondary" id="compareCloseBtn" data-i18n="viewer.compare.back">← Zpět na tabulku</button>
+                    <label class="table-bar__field"><span data-i18n="viewer.compare.by">Stejné prvky poznat podle</span>
+                        <select id="compareBy" class="control-select"></select>
+                    </label>
+                    <label class="table-bar__field"><input type="checkbox" id="compareDifferences" checked> <span data-i18n="viewer.compare.onlyDifferences">Jen rozdíly</span></label>
+                    <span class="table-bar__gap"></span>
+                    <span class="table-bar__count" id="compareCount" role="status"></span>
+                </div>
+                <details class="compare-aside" id="compareAside" hidden><summary data-i18n="viewer.compare.alone">Jen v jednom souboru</summary></details>
                 <div class="table-chips" id="filterChips"></div>
                 <div class="common-bar" id="commonBar" hidden></div>
             </div>
@@ -215,6 +226,8 @@
 
             <section class="table-container" id="tableContainer" aria-label="IFC" data-i18n-aria-label="viewer.title"></section>
             <p class="table-empty" id="tableEmpty" data-i18n="viewer.noData" hidden></p>
+            <section class="table-container compare-container" id="compareContainer" aria-label="Porovnání souborů" data-i18n-aria-label="viewer.compare.open"></section>
+            <p class="table-empty compare-empty" id="compareEmpty"></p>
         </div>
     <footer class="footer-modern">
         <div class="footer-container">
@@ -459,6 +472,8 @@
     <script src="../assets/js/ifc/table/columns.js"></script>
     <script src="../assets/js/ifc/table/rows.js"></script>
     <script src="../assets/js/ifc/table/grid.js"></script>
+    <script src="../assets/js/ifc/table/compare.js"></script>
+    <script src="../assets/js/ifc/table/compare-view.js"></script>
     <script src="../assets/js/ifc/viewer-ui.js"></script>
     <script src="../assets/js/ifc/table/view.js"></script>
     <script src="../assets/js/ifc/viewer-init.js"></script>

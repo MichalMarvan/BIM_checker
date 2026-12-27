@@ -536,7 +536,8 @@ Návrh: `docs/superpowers/specs/2026-12-27-ifc-tabulka-design.md`
   - Ověřeno 27. 12. 2026 · ThinkPad · D214_SO112201, D214_SO112402 a oba najednou, proklikáno v prohlížeči včetně zápisu úprav do IFC; 1654/1654 testů, přístupnost naplněné tabulky bez nálezů
   - Rolování D214_SO112402 na stroji vytíženém jinou prací: 53 snímků/s svisle, 58 vodorovně; filtr a řazení do 100 ms, se dvěma soubory najednou do 130 ms
   - Zbývá do etapy 4: odstranit nepoužité překlady staré tabulky (`viewer.*`)
-- [ ] Schválení návrhu porovnání souborů (stejné prvky, stejně vyplněné vlastnosti)
+- [x] Porovnání souborů: stejné prvky, stejně vyplněné vlastnosti (schváleno a hotovo 28. 12. 2026; podle čeho se prvky poznají, vybírá uživatel)
+  - Ověřeno 28. 12. 2026 · ThinkPad · D214_SO112201 + D214_SO112402 proklikáno: 8 společných skupin, 36 rozdílů, klepnutí otevře prvky k doplnění; 1659/1659 testů, přístupnost bez nálezů
 - [ ] Etapa 2: úpravy a panel, mazání vlastností a sad
 - [ ] Etapa 3: práce jako v Excelu
 - [ ] Etapa 4: dokončení a úklid

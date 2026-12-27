@@ -685,7 +685,7 @@ body.has-data {
 }
 
 .control-select {
-    max-width: 200px;
+    max-width: 170px;
 }
 
 .table-chips {
@@ -1059,6 +1059,117 @@ button.table-chip:hover {
     background: var(--bg-primary);
     color: var(--text-primary);
     font: inherit;
+}
+
+/* Comparison of files */
+.compare-bar,
+.compare-aside,
+.has-data .compare-container,
+.has-data .compare-empty:not([hidden]),
+.is-comparing .table-bar,
+.is-comparing .table-chips,
+.is-comparing .common-bar,
+.is-comparing .edit-panel.active,
+.is-comparing #tableContainer,
+.is-comparing #tableEmpty:not([hidden]) {
+    display: none;
+}
+
+.is-comparing .compare-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 16px;
+    padding: 8px 16px;
+}
+
+.compare-bar .btn {
+    padding: 6px 12px;
+    font-size: 0.875rem;
+}
+
+.compare-bar .control-select {
+    max-width: 340px;
+}
+
+.is-comparing .compare-aside:not([hidden]) {
+    display: block;
+    flex-shrink: 0;
+    max-height: 30vh;
+    padding: 6px 16px;
+    overflow: auto;
+    border-top: 1px solid var(--border-primary);
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+    font-size: 0.8125rem;
+}
+
+.has-data.is-comparing .compare-container:not([hidden]),
+.has-data.is-comparing .compare-empty:not([hidden]) {
+    display: block;
+}
+
+.compare-aside summary {
+    cursor: pointer;
+}
+
+.compare-aside .common-bar__part {
+    margin-top: 6px;
+}
+
+.compare-bar .table-bar__field {
+    flex-wrap: wrap;
+    min-width: 0;
+}
+
+.compare-container .ifc-grid__headparts {
+    gap: 8px;
+}
+
+.compare-aside summary {
+    cursor: pointer;
+}
+
+.compare-aside .common-bar__part {
+    margin-top: 6px;
+}
+
+.compare-bar .table-bar__field {
+    flex-wrap: wrap;
+    min-width: 0;
+}
+
+.compare-pset {
+    color: var(--text-secondary);
+}
+
+.compare-cell {
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.compare-cell:hover strong {
+    text-decoration: underline;
+}
+
+.compare-cell span {
+    color: var(--text-secondary);
+}
+
+.ifc-grid .ifc-grid__cell.is-missing {
+    background: color-mix(in srgb, var(--error) 18%, var(--bg-primary));
+    box-shadow: inset 3px 0 0 var(--error);
+}
+
+.ifc-grid .ifc-grid__cell.is-partial {
+    background: color-mix(in srgb, var(--warning) 16%, var(--bg-primary));
 }
 
 /* Menus of the table */

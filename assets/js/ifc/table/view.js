@@ -23,6 +23,7 @@
         collapsed: new Set(),
         kind: 'elements',
         onlyUnfilled: false,
+        file: null,
         commonOpen: false,
         ids: [],
         arranged: [],
@@ -34,6 +35,7 @@
         lastToggled: null
     };
     let grid = null;
+    let compareView = null;
 
     /** make('button', { className, onclick… }, ...children) */
     function make(tag, props = {}, ...children) {
@@ -73,6 +75,10 @@
         const { handoffFilter } = window.ViewerState;
         const spatial = window.selectedSpatialIds;
         const tests = [];
+        if (view.file) {
+            const key = window.viewerFileKey(view.file.fileName, view.file.fileId);
+            tests.push(item => window.viewerFileKey(item.fileName, item.fileId) === key);
+        }
         if (handoffFilter) {
             tests.push(item => window.matchesHandoffFilter(item, handoffFilter));
         }
@@ -122,7 +128,8 @@
                 view.filters.delete(id);
             }
         }
-        const arranged = Columns.arrange(allColumns(), view.layout);
+        // a filtered column is always visible, even when the layout hides it
+        const arranged = Columns.arrange(allColumns(), { ...view.layout, hidden: view.layout.hidden.filter(id => !view.filters.has(id)) });
         const options = {
             ...view,
             items: state.allData,
@@ -150,6 +157,7 @@
         renderBar();
         renderCommon();
         window.updateSelectedCount();
+        compareView?.update();
     }
 
     function saveLayout(change) {
@@ -417,6 +425,12 @@
             view.filters.delete(id);
             apply();
         }));
+        if (view.file) {
+            chips.unshift(chip(`${label('__file__')}: ${view.file.fileName}`, () => {
+                view.file = null;
+                apply();
+            }));
+        }
         if (state.handoffFilter) {
             chips.unshift(chip(t('viewer.table.from3d'), () => {
                 state.handoffFilter = null;
@@ -428,6 +442,7 @@
         byId('filterChips').replaceChildren(...chips);
         byId('kindSelect').value = view.kind;
         byId('onlyUnfilled').checked = view.onlyUnfilled;
+        byId('clearFiltersBtn').hidden = chips.length === 0 && !view.onlyUnfilled && !view.sort && !state.searchTerm && !window.selectedSpatialIds;
 
         const groupSelect = byId('groupSelect');
         const option = id => make('option', { value: id }, label(id));
@@ -719,9 +734,13 @@
         }, { once: true });
     }
 
-    function setGroup(id) {
+    function setGroupSilently(id) {
         view.groupBy = id;
         view.collapsed.clear();
+    }
+
+    function setGroup(id) {
+        setGroupSilently(id);
         apply();
     }
 
@@ -732,6 +751,8 @@
     /** Everything is shown again; the caller draws the table. */
     function resetFilters() {
         const state = window.ViewerState;
+        compareView?.close();
+        view.file = null;
         view.filters.clear();
         view.onlyUnfilled = false;
         view.sort = null;
@@ -746,7 +767,22 @@
         document.querySelectorAll('.tree-node-header.active').forEach(node => node.classList.remove('active'));
     }
 
+    /** From the comparison of files to the elements it speaks about. */
+    function openElements({ file, by, value, id, unfilled }) {
+        resetFilters();
+        setGroupSilently(null);
+        view.file = file;
+        view.filters.set(by, value === null ? { unfilled: true } : { values: new Set([value]) });
+        if (id && unfilled) {
+            view.filters.set(id, { unfilled: true });
+        }
+        apply();
+        grid.setActive(0, Math.max(0, view.shown.indexOf(id ?? by)));
+        byId('tableContainer').focus();
+    }
+
     function start() {
+        compareView = window.IfcTableCompareView({ make, label, ids: () => allColumns().filter(id => id !== 'GUID' && id !== '__file__'), open: openElements });
         byId('kindSelect').addEventListener('change', event => {
             view.kind = event.target.value;
             apply();
