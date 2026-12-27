@@ -11,7 +11,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const outputDir = resolve(root, 'test-results');
 const fixture = readFileSync(resolve(root, 'tests/fixtures/handoff-wall.ifc'), 'utf8');
 const guid = '2O2Fr$t4X7Zf8NOew3FLKr';
-const routes = ['/', '/pages/ids-parser-visualizer.html', '/pages/ids-ifc-validator.html', '/pages/ifc-viewer-multi-file.html'];
+const routes = ['/', '/pages/ids-parser-visualizer.html', '/pages/ids-ifc-validator.html', '/pages/ifc-viewer-multi-file.html', '/pages/ids-ifc-validator'];
 const mime = {
     '.css': 'text/css', '.dtd': 'application/xml', '.html': 'text/html', '.ico': 'image/x-icon',
     '.js': 'application/javascript', '.json': 'application/json', '.mjs': 'application/javascript',
@@ -26,7 +26,15 @@ function safePath(urlPath) {
 }
 
 const server = createServer((request, response) => {
-    const path = safePath(request.url || '/');
+    // Cloudflare Pages redirects page.html to page, and the service worker has to cope with that.
+    const url = new URL(request.url || '/', 'http://127.0.0.1');
+    if (url.pathname.endsWith('.html')) {
+        const clean = url.pathname.replace(/(index)?\.html$/, '');
+        response.writeHead(308, { Location: clean + url.search }).end();
+        return;
+    }
+    const page = `${url.pathname}.html`;
+    const path = safePath(existsSync(resolve(root, page.slice(1))) ? page : url.pathname);
     if (!path || !existsSync(path) || statSync(path).isDirectory()) {
         response.writeHead(404).end('Not found');
         return;

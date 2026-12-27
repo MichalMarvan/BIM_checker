@@ -17,6 +17,7 @@ All notable changes to this project will be documented in this file.
 - **3D viewer:** area measurement no longer returns zero when the first points lie on one line
 - **3D viewer:** visible tools and panels are available in English as well as Czech
 
+- Pages open again when the server redirects `page.html` to `page` (Cloudflare Pages)
 - Offline cache is renewed also when only a bundled library changes
 - Elements that share a GUID with another element no longer disappear from search, tree and tables of the 3D viewer
 

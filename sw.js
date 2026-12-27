@@ -16,6 +16,26 @@ async function putRuntime(request, response) {
     if (excess > 0) await Promise.all(keys.slice(0, excess).map(key => cache.delete(key)));
 }
 
+// The page is stored as page.html, the server also serves it as page, and a
+// handoff to the 3D viewer adds a query.
+async function cachedPage(url) {
+    const paths = url.pathname.endsWith('/')
+        ? [url.pathname, `${url.pathname}index.html`]
+        : [url.pathname, `${url.pathname}.html`];
+    for (const path of paths) {
+        const cached = await caches.match(new URL(path, url.origin));
+        if (cached) return withoutRedirect(cached);
+    }
+    return null;
+}
+
+// Browsers refuse a redirected response as an answer to a navigation.
+function withoutRedirect(response) {
+    if (!response.redirected) return response;
+    const { status, statusText, headers } = response;
+    return new Response(response.body, { status, statusText, headers });
+}
+
 // Installation fails atomically if a required core asset is missing. This
 // prevents activating a release that only appears to work offline.
 self.addEventListener('install', (event) => {
@@ -55,12 +75,8 @@ self.addEventListener('fetch', (event) => {
     // HTML pages: keep the page shell and its assets on the same release.
     if (event.request.mode === 'navigate' || event.request.destination === 'document') {
         event.respondWith(
-            caches.match(event.request).then(async cached => {
+            cachedPage(requestUrl).then(async cached => {
                 if (cached) return cached;
-                if (requestUrl.pathname.endsWith('/')) {
-                    const index = await caches.match(new URL(`${requestUrl.pathname}index.html`, self.location.origin));
-                    if (index) return index;
-                }
                 const response = await fetch(event.request);
                 if (response?.status === 200) {
                     await putRuntime(event.request, response.clone());
