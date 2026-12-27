@@ -46,5 +46,15 @@ window.IfcTableValues = (function() {
         return files.filter(file => editsOf(file, modifications) !== (savedEdits.get(fileKey(file)) ?? '[]'));
     }
 
-    return Object.freeze({ compare, toNumber, markSaved, unsavedFiles });
+    /** Excel set to Czech splits columns at semicolons, because the comma is in numbers. */
+    function downloadCsv(rows, fileName) {
+        const delimiter = i18n.getCurrentLanguage() === 'cs' ? ';' : ',';
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(new Blob([window.BIMCSV.encodeRows(rows, { delimiter })], { type: 'text/csv;charset=utf-8' }));
+        link.download = fileName;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    }
+
+    return Object.freeze({ compare, toNumber, markSaved, unsavedFiles, downloadCsv });
 })();

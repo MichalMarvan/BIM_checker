@@ -538,6 +538,8 @@ Návrh: `docs/superpowers/specs/2026-12-27-ifc-tabulka-design.md`
   - Zbývá do etapy 4: odstranit nepoužité překlady staré tabulky (`viewer.*`)
 - [x] Porovnání souborů: stejné prvky, stejně vyplněné vlastnosti (schváleno a hotovo 28. 12. 2026; podle čeho se prvky poznají, vybírá uživatel)
   - Ověřeno 28. 12. 2026 · ThinkPad · D214_SO112201 + D214_SO112402 proklikáno: 8 společných skupin, 36 rozdílů, klepnutí otevře prvky k doplnění; 1659/1659 testů, přístupnost bez nálezů
+- [x] Export z porovnání: co má který soubor doplnit (CSV)
+  - Ověřeno 28. 12. 2026 · ThinkPad · stejné dva modely, 38 řádků, obsah souboru zkontrolován; otevření přímo v Excelu nezkoušeno; 1661/1661 testů
 - [ ] Etapa 2: úpravy a panel, mazání vlastností a sad
 - [ ] Etapa 3: práce jako v Excelu
 - [ ] Etapa 4: dokončení a úklid

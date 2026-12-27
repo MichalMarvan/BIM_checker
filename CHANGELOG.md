@@ -35,10 +35,11 @@ All notable changes to this project will be documented in this file.
 - **3D viewer, two versions:** added, removed and changed elements in colours, with the old and new values
 - **3D viewer, construction progress:** schedule by storeys, from CSV, MS Project, Primavera or the IFC file, with playback
 - **3D viewer, walking** with solid floors and walls, **coordinates** of a point in S-JTSK and GPS, and **3D Tiles export** with an editable position
-- **IFC table, comparing files:** choose what makes elements the same (type, layer, any property) and see which properties one file fills and another leaves out; a click opens the elements so the values can be added
+- **IFC table, comparing files:** choose what makes elements the same (type, layer, any property) and see which properties one file fills and another leaves out; a click opens the elements so the values can be added, and a CSV lists what each file has to add
 
 ### Changed
 - **IFC table** rebuilt: the header and the name stay in view, thousands of rows scroll without pages, values that all elements share are listed above the table, every column shows how far it is filled and has its own filter, rows can be grouped, and the arrangement of columns is remembered. A cell opens with a double click or by typing; there is no separate edit mode
+- **IFC table:** CSV files made in Czech use semicolons, so Czech Excel splits them into columns
 - Dependencies updated, no known vulnerabilities left; DOMPurify inside the PDF library is 3.5.2. Development needs Node.js 22.12 or newer
 - CI uses the `development` commit of the buildingSMART/IDS corpus with no accepted mismatches
 

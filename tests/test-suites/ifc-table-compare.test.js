@@ -43,4 +43,16 @@ describe('IFC table: comparing files', () => {
         expect(result.unnamed.join('/')).toBe('1/0/0');
         expect(result.kinds[0].properties.some(entry => entry.id === 'P|||Kind')).toBe(false);
     });
+
+    it('lists what each file has to add, with examples from the others', () => {
+        const partial = [item('pilota', { Beton: 'C25' }), { ...item('pilota', {}), guid: 'g2' }];
+        const result = X().compare([files[0], files[1], partial], 'P|||Kind', ids);
+        const list = all => X().missing(result, all).map(row =>
+            `${row.file} ${row.value} ${row.id.split('|||')[1]} ${row.missing}/${row.total} ${row.examples.join('+')} ${row.items.map(entry => entry.guid).join('+')}`);
+        expect(list(false).join(' | ')).toBe([
+            '0 pilota Vyztuz 1/2  g', '1 pilota Vyztuz 1/1 B500B g',
+            '2 pilota Beton 1/2 C30+C 30/37 g2', '2 pilota Vyztuz 2/2 B500B g+g2'
+        ].join(' | '));
+        expect(list(true).filter(row => row.includes(' Nic ')).length).toBe(3);
+    });
 });

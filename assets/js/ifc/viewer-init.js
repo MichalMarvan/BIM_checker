@@ -82,12 +82,7 @@ document.getElementById('exportBtn').addEventListener('click', () => {
         rows.push(row);
     }
 
-    const blob = new Blob([window.BIMCSV.encodeRows(rows)], { type: 'text/csv;charset=utf-8' });
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = 'ifc-multi-export.csv';
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    IfcTableValues.downloadCsv(rows, 'ifc-multi-export.csv');
 });
 
 const view3dSelectionBtn = document.getElementById('view3dSelectionBtn');

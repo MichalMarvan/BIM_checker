@@ -39,5 +39,11 @@ describe('Shared RFC 4180 CSV codec', () => {
         expect(schedule.tasks.length).toBe(1);
         expect(schedule.tasks[0].name).toBe('Foundation,\nphase 1');
     });
+
+    it('uses the separator that the spreadsheet expects', () => {
+        const text = window.BIMCSV.encodeRows([['a;b', 'c,d', 1]], { delimiter: ';', bom: false });
+        expect(text).toBe('"a;b";c,d;1\r\n');
+        expect(window.BIMCSV.encodeRows([['a;b', 'c,d']], { bom: false })).toBe('a;b,"c,d"\r\n');
+    });
 });
 

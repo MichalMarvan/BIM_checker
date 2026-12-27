@@ -20,13 +20,13 @@
 
     function encodeCell(value, options = {}) {
         const text = sanitizeCell(value, options.neutralizeFormulas !== false);
-        return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+        return /["\r\n]/.test(text) || text.includes(options.delimiter || ',') ? `"${text.replace(/"/g, '""')}"` : text;
     }
 
     function encodeRows(rows, options = {}) {
         const newline = options.newline || '\r\n';
         const body = (rows || []).map(row =>
-            (row || []).map(value => encodeCell(value, options)).join(',')
+            (row || []).map(value => encodeCell(value, options)).join(options.delimiter || ',')
         ).join(newline);
         return (options.bom === false ? '' : BOM) + body + (options.finalNewline === false || !body ? '' : newline);
     }

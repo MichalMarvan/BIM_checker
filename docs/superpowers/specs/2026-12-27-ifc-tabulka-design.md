@@ -61,6 +61,7 @@ Po načtení souboru se velká plocha pro nahrání zmenší na tlačítko v li�
 - Druh prvku, který je jen v některém souboru, se ukáže zvlášť a za rozdíl se nepočítá.
 - Klepnutí na buňku otevře v tabulce dotčené prvky, kde jde hodnoty rovnou doplnit.
 - Porovnává se vyplněnost, ne shoda hodnot: třída betonu se u dvou mostů lišit smí. Hodnoty použité v každém souboru jsou v popisku buňky, aby byl vidět různý zápis téhož.
+- Export CSV je seznam pro projektanta: soubor, skupina, vlastnost, kolika prvkům chybí, hodnoty z ostatních souborů a GUID, když chybí jen části skupiny. Řídí se volbou „Jen rozdíly“. V češtině se odděluje středníkem kvůli Excelu.
 
 Změřeno na D214_SO112201 a D214_SO112402: `IfcCZElement` je vyplněný u všech prvků, oba soubory mají 8 společných druhů a u nich 35 vlastností, které vyplňuje jen jeden ze souborů. Příklad: výztuž a beton nosné konstrukce 100 % proti 0 %.
 

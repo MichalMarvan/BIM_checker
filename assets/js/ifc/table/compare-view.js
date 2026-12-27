@@ -8,13 +8,15 @@ window.IfcTableCompareView = (function() {
     'use strict';
 
     const Columns = window.IfcTableColumns;
-    const { candidates, compare } = window.IfcTableCompare;
+    const { candidates, compare, missing } = window.IfcTableCompare;
     const t = (key, params) => i18n.t(key, params);
     const byId = id => document.getElementById(id);
 
     const BY_KEY = 'ifcTable.compareBy';
     const PROPERTY = 'property';
     const MAX_LISTED_VALUES = 10;
+    // a cell in Excel holds 32,767 characters
+    const MAX_LISTED_GUIDS = 1000;
 
     /**
      * @param {object} table
@@ -27,6 +29,7 @@ window.IfcTableCompareView = (function() {
     return function createCompareView({ make, label, ids, open }) {
         const view = { active: false, by: localStorage.getItem(BY_KEY), onlyDifferences: true, collapsed: new Set() };
         let grid = null;
+        let toAdd = [];
 
         const files = () => window.ViewerState.loadedFiles;
 
@@ -60,6 +63,8 @@ window.IfcTableCompareView = (function() {
             byId('compareCount').textContent = result
                 ? t('viewer.compare.count', { kinds: result.kinds.length, differences })
                 : '';
+            toAdd = result ? missing(result, !view.onlyDifferences) : [];
+            byId('compareExportBtn').disabled = toAdd.length === 0;
             const message = byId('compareEmpty');
             message.hidden = rows.length > 0;
             message.textContent = offered.length === 0
@@ -190,6 +195,26 @@ window.IfcTableCompareView = (function() {
             render();
         }
 
+        /** List for the authors of the files: what to add and where. */
+        function exportMissing() {
+            const guids = ({ items, total }) => {
+                if (items.length === total) {
+                    return t('viewer.compare.csv.all');
+                }
+                const listed = items.slice(0, MAX_LISTED_GUIDS).map(item => item.guid).join(' ');
+                return items.length > MAX_LISTED_GUIDS ? `${listed} … +${items.length - MAX_LISTED_GUIDS}` : listed;
+            };
+            const rows = toAdd.map(row => {
+                const { psetName, propName } = Columns.property(row.id);
+                return [files()[row.file].fileName, row.value, psetName, propName, row.missing, row.total, row.examples.join(' | '), guids(row)];
+            });
+            const head = [
+                t('viewer.csv.file'), label(view.by), t('viewer.compare.csv.pset'), t('viewer.compare.property'),
+                t('viewer.compare.csv.missing'), t('viewer.compare.csv.total'), t('viewer.compare.csv.examples'), t('viewer.compare.csv.elements')
+            ];
+            window.IfcTableValues.downloadCsv([head, ...rows], 'ifc-doplnit.csv');
+        }
+
         function show(active) {
             view.active = active && files().length > 1;
             document.body.classList.toggle('is-comparing', view.active);
@@ -202,6 +227,7 @@ window.IfcTableCompareView = (function() {
             show(true);
             byId('compareBy').focus();
         });
+        byId('compareExportBtn').addEventListener('click', exportMissing);
         byId('compareCloseBtn').addEventListener('click', () => {
             show(false);
             byId('compareBtn').focus();

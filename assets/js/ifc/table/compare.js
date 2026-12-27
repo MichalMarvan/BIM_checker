@@ -39,14 +39,17 @@ window.IfcTableCompare = (function() {
     function fill(items, read) {
         const values = new Map();
         let filled = 0;
+        const unfilled = [];
         for (const item of items) {
             const value = read(item);
             if (isFilled(value)) {
                 filled++;
                 values.set(value, (values.get(value) ?? 0) + 1);
+            } else {
+                unfilled.push(item);
             }
         }
-        return { filled, total: items.length, values };
+        return { filled, total: items.length, values, unfilled };
     }
 
     /**
@@ -55,7 +58,7 @@ window.IfcTableCompare = (function() {
      * @param {string[]} ids   properties to compare
      * @returns {{
      *   kinds: Array<{value: string, counts: number[], properties: Array<{id: string, level: string|null,
-     *     files: Array<{filled: number, total: number, values: Map<string, number>}>}>}>,
+     *     files: Array<{filled: number, total: number, values: Map<string, number>, unfilled: object[]}>}>}>,
      *   alone: Array<{value: string, counts: number[]}>,
      *   unnamed: number[]
      * }}  alone = kinds of a single file, unnamed = elements without a kind
@@ -96,5 +99,32 @@ window.IfcTableCompare = (function() {
         return { kinds, alone, unnamed };
     }
 
-    return Object.freeze({ candidates, compare });
+    const MAX_EXAMPLES = 5;
+
+    /**
+     * What has to be added, file by file.
+     * @param {object} result   from compare()
+     * @param {boolean} all     also properties that nobody fills
+     * @returns {Array<{file: number, value: string, id: string, missing: number, total: number, examples: string[], items: object[]}>}
+     *   examples = most used values of the other files
+     */
+    function missing(result, all) {
+        return result.unnamed.flatMap((_, file) => result.kinds.flatMap(({ value, properties }) => properties
+            .filter(({ level, files }) => (level || all) && files[file].filled < files[file].total)
+            .map(({ id, files }) => {
+                const used = new Map();
+                files.forEach((cell, index) => {
+                    if (index !== file) {
+                        cell.values.forEach((count, text) => used.set(text, (used.get(text) ?? 0) + count));
+                    }
+                });
+                const { filled, total, unfilled } = files[file];
+                return {
+                    file, value, id, missing: total - filled, total, items: unfilled,
+                    examples: [...used].sort((a, b) => b[1] - a[1]).slice(0, MAX_EXAMPLES).map(([text]) => text)
+                };
+            })));
+    }
+
+    return Object.freeze({ candidates, compare, missing });
 })();
