@@ -36,7 +36,7 @@ const runtimeFiles = candidates
 const optionalFiles = runtimeFiles.filter(path => webPath(path).startsWith('./assets/js/vendor/optional/'));
 const coreFiles = runtimeFiles.filter(path => !optionalFiles.includes(path));
 const hash = createHash('sha256');
-for (const path of coreFiles) {
+for (const path of runtimeFiles) {
     hash.update(webPath(path));
     hash.update(readFileSync(path));
 }

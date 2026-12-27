@@ -17,6 +17,7 @@ All notable changes to this project will be documented in this file.
 - **3D viewer:** area measurement no longer returns zero when the first points lie on one line
 - **3D viewer:** visible tools and panels are available in English as well as Czech
 
+- Offline cache is renewed also when only a bundled library changes
 - Elements that share a GUID with another element no longer disappear from search, tree and tables of the 3D viewer
 
 ### Added
@@ -27,6 +28,7 @@ All notable changes to this project will be documented in this file.
 - **3D viewer, walking** with solid floors and walls, **coordinates** of a point in S-JTSK and GPS, and **3D Tiles export** with an editable position
 
 ### Changed
+- Dependencies updated, no known vulnerabilities left; DOMPurify inside the PDF library is 3.5.2. Development needs Node.js 22.12 or newer
 - CI uses the `development` commit of the buildingSMART/IDS corpus with no accepted mismatches
 
 ## [0.12.0] - 2026-05-12

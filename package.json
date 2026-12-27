@@ -50,7 +50,7 @@
     "serve": "python3 -m http.server 8000"
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=22.12.0"
   },
   "browserslist": [
     "> 1%",
@@ -63,8 +63,8 @@
     "esbuild": "0.28.1",
     "eslint": "^9.39.2",
     "globals": "^17.0.0",
-    "html-validate": "^10.17.0",
-    "puppeteer": "^24.34.0",
+    "html-validate": "^11.4.0",
+    "puppeteer": "^26.3.0",
     "web-ifc": "0.0.78"
   },
   "dependencies": {
