@@ -1,115 +1,48 @@
-// Phase 6.13.1 — RAG embedder using transformers.js (browser-side, no backend).
-//
-// Model: Xenova/all-MiniLM-L6-v2 — sentence transformer producing 384-dim
-// L2-normalized vectors. Optimized for semantic similarity. ~80 MB ONNX
-// model file, cached by browser (Cache API + IndexedDB) after first load.
-//
-// Inference and BIM text processing stay on the user's device. Model weights
-// are downloaded from Hugging Face once on first use and cached by the browser.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Michal Marvan
+// Language model for search by meaning (transformers.js). Everything is computed in the browser; only
+// the model itself is downloaded from Hugging Face, once, and the browser keeps it.
 
-const MODEL_NAME = 'Xenova/all-MiniLM-L6-v2';
-const EMBED_DIM = 384;
+export const MODEL_NAME = 'Xenova/paraphrase-multilingual-MiniLM-L12-v2';
 
-let _pipelinePromise = null;
-let _loadProgress = { loaded: 0, total: 0, status: 'idle' };
-const _progressListeners = new Set();
+let pipelinePromise = null;
 
-function notifyProgress(state) {
-    _loadProgress = { ..._loadProgress, ...state };
-    for (const cb of _progressListeners) {
-        try {
-            cb(_loadProgress);
-        } catch {}
-    }
-}
-
-/** Subscribe to model load progress updates. Returns unsubscribe fn. */
-export function onLoadProgress(cb) {
-    _progressListeners.add(cb);
-    cb(_loadProgress);
-    return () => _progressListeners.delete(cb);
-}
-
-export function getLoadProgress() {
-    return { ..._loadProgress };
-}
-
-async function loadPipeline() {
-    if (!_pipelinePromise) {
-        notifyProgress({ status: 'loading-lib' });
-        _pipelinePromise = (async () => {
-            // The library and ONNX runtime are local; only model weights are remote.
-            const { pipeline, env } = await import('../../../vendor/optional/transformers.web.min.js');
-            const vendorBase = new URL('../../../vendor/optional/', import.meta.url);
-            const isSafari = /^((?!chrome|android).)*safari/i.test(navigator.userAgent || '');
-            const variant = isSafari ? '' : 'asyncify.';
-            env.backends.onnx.wasm.wasmPaths = {
-                mjs: new URL(`ort-wasm-simd-threaded.${variant}mjs`, vendorBase).href,
-                wasm: new URL(`ort-wasm-simd-threaded.${variant}wasm`, vendorBase).href,
-            };
-            // Allow remote model fetch (HuggingFace CDN)
-            env.allowLocalModels = false;
-            env.allowRemoteModels = true;
-            // Cache will use Browser Cache API automatically
-            notifyProgress({ status: 'loading-model' });
-            const pipe = await pipeline('feature-extraction', MODEL_NAME, {
-                progress_callback: (progress) => {
-                    if (progress.status === 'progress' && progress.total) {
-                        notifyProgress({
-                            status: 'loading-model',
-                            loaded: progress.loaded || 0,
-                            total: progress.total,
-                            file: progress.file,
-                        });
-                    } else if (progress.status === 'done') {
-                        notifyProgress({ status: 'ready' });
-                    }
-                },
-            });
-            notifyProgress({ status: 'ready' });
-            return pipe;
-        })();
-    }
-    return _pipelinePromise;
+async function loadPipeline(onProgress) {
+    const { pipeline, env } = await import('../../../vendor/optional/transformers.web.min.js');
+    const vendor = new URL('../../../vendor/optional/', import.meta.url);
+    const isSafari = /^((?!chrome|android).)*safari/i.test(navigator.userAgent || '');
+    const variant = isSafari ? '' : 'asyncify.';
+    env.backends.onnx.wasm.wasmPaths = {
+        mjs: new URL(`ort-wasm-simd-threaded.${variant}mjs`, vendor).href,
+        wasm: new URL(`ort-wasm-simd-threaded.${variant}wasm`, vendor).href
+    };
+    env.allowLocalModels = false;
+    env.allowRemoteModels = true;
+    const files = new Map();
+    return pipeline('feature-extraction', MODEL_NAME, {
+        dtype: 'q8',
+        progress_callback({ status, file, loaded, total }) {
+            if (status === 'progress' && total) {
+                files.set(file, [loaded, total]);
+                const sum = i => [...files.values()].reduce((all, sizes) => all + sizes[i], 0);
+                onProgress?.({ stage: 'model', done: sum(0), total: sum(1) });
+            }
+        }
+    });
 }
 
 /**
- * Embed a single text string into a 384-dim vector.
- * @param {string} text
- * @returns {Promise<Float32Array>} L2-normalized vector
- */
-export async function embed(text) {
-    const pipe = await loadPipeline();
-    const output = await pipe(text, { pooling: 'mean', normalize: true });
-    // output.data is a Float32Array of length 384
-    return new Float32Array(output.data);
-}
-
-/**
- * Embed a batch of texts. More efficient than embedding one at a time.
  * @param {string[]} texts
- * @returns {Promise<Float32Array[]>}
+ * @param {(progress: { stage: 'model', done: number, total: number }) => void} [onProgress] - download of the model
+ * @returns {Promise<Float32Array[]>} vectors of length 1, close for texts with a similar meaning
  */
-export async function embedBatch(texts) {
-    // transformers.js doesn't expose batch easily; loop with progress is fine
-    // for our scale (typically <1000 entities per model)
-    const out = [];
-    for (let i = 0; i < texts.length; i++) {
-        out.push(await embed(texts[i]));
-    }
-    return out;
-}
-
-export const EMBEDDING_DIM = EMBED_DIM;
-
-/** Cosine similarity between two L2-normalized vectors (= dot product). */
-export function cosineSim(a, b) {
-    if (!a || !b || a.length !== b.length) {
-        return 0;
-    }
-    let dot = 0;
-    for (let i = 0; i < a.length; i++) {
-        dot += a[i] * b[i];
-    }
-    return dot;
+export async function embedTexts(texts, onProgress) {
+    pipelinePromise ||= loadPipeline(onProgress).catch(error => {
+        pipelinePromise = null;
+        throw error;
+    });
+    const pipe = await pipelinePromise;
+    const { data, dims } = await pipe(texts, { pooling: 'mean', normalize: true });
+    const size = dims.at(-1);
+    return texts.map((_, i) => Float32Array.from(data.subarray(i * size, (i + 1) * size)));
 }

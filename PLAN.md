@@ -514,7 +514,9 @@ Cíl: viewer a parser správně podle buildingSMART; postup = validace → viewe
 - [x] Terén v `IfcSite`, stavby IFC 4.3 ve stromu, staničení se skoky (IFC i LandXML)
 - [x] Zaměření osy, měření plochy, popisky řezů, texty viditelných panelů česky i anglicky
 - [x] Skryté nástroje projity beze změny, stav a místo na poznámky v `docs/3D_SKRYTE_NASTROJE.md`
-- [ ] Zapínat skryté nástroje po jednom podle poznámek
+- [x] Skryté nástroje přepracovány a zapnuty (2026-12-27), popis a poznámky v `docs/3D_SKRYTE_NASTROJE.md`
+- [ ] Michalova kontrola nástrojů a úpravy podle poznámek
+- [ ] Ověřit: skutečná grafická karta, soubory MS Project a Primavera, 3D Tiles v Cesiu
 - [ ] Zbývá: spline plochy v advanced brep, sklon přírub, složené profily v rotačních tělesech, ADD2 EXPRESS pro IFC4X3, strop 512 MiB na stránkách validátoru a IDS
 
 Branch: 3d-viewer-integration

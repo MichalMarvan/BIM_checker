@@ -20,6 +20,7 @@
 
 // Sdílené konstanty — musí být totožné s viewer-link.js (T2).
 import { tr } from './i18n.js';
+import { applyView, readLink } from './shared-view.js';
 
 const CHANNEL = 'bim-3d-viewer-link';           // BroadcastChannel jméno
 const WINDOW_NAME = 'bim-3d-viewer';            // jméno okna 3D vieweru
@@ -112,6 +113,17 @@ export function initViewerLink({ getEngine, loadFileByMeta, getLoadedModels, set
     if (bootPayload) {
         runActionQueued(bootPayload);
     }
+
+    // --- Link to a view (#v=…), also when it is pasted into an open viewer ---
+    const openLink = async () => {
+        const view = await readLink(window.location.hash);
+        if (view) {
+            window.history.replaceState(null, '', window.location.pathname);
+            runActionQueued({ version: 1, mode: 'shared', files: view.models.map(fileName => ({ fileName })), view });
+        }
+    };
+    window.addEventListener('hashchange', openLink);
+    openLink();
 }
 
 /**
@@ -166,6 +178,16 @@ async function runAction(payload, ctx) {
 
     if (payload.mode === 'element') {
         await applyElementMode(payload, modelsByFile, ctx);
+        return;
+    }
+
+    if (payload.mode === 'shared') {
+        if (modelsByFile.byName.size) {
+            applyView(ctx.engine, payload.view);
+            if (payload.files.every(file => modelsByFile.byName.has(file.fileName))) {
+                status(tr('viewer3d.share.opened'), 'success');
+            }
+        }
         return;
     }
 

@@ -11,6 +11,8 @@ let activeTool = null;
 let activeInstance = null;
 let host = null;
 let lastArguments = null;
+// Goes up with every opening and closing, so a panel that was loading meanwhile is thrown away.
+let turn = 0;
 
 function ensureHost() {
   if (host) return host;
@@ -34,6 +36,12 @@ export function getActiveTool() {
   return activeTool;
 }
 
+/** Opens the panel even if it is open already, e.g. to show something else in it. */
+export async function openPanel(toolId, engine, ctx) {
+  if (activeTool === toolId) closePanel();
+  await togglePanel(toolId, engine, ctx);
+}
+
 export async function togglePanel(toolId, engine, ctx = {}) {
   if (activeTool === toolId) {
     closePanel();
@@ -47,13 +55,14 @@ export async function togglePanel(toolId, engine, ctx = {}) {
     return;
   }
 
+  const mine = ++turn;
   lastArguments = [toolId, engine, ctx];
   ensureHost();
   host.hidden = false;
   host.innerHTML = `
     <section class="v3d-panel" data-tool="${toolId}">
       <header class="v3d-panel__header">
-        <h3 class="v3d-panel__title" data-role="title">${toolId}</h3>
+        <h3 class="v3d-panel__title" data-role="title"></h3>
         <button class="v3d-panel__close" data-role="close" aria-label="${tr('viewer3d.close')}">×</button>
       </header>
       <div class="v3d-panel__body" data-role="body"></div>
@@ -69,7 +78,12 @@ export async function togglePanel(toolId, engine, ctx = {}) {
     const Panel = mod.default || mod.Panel;
     if (!Panel) throw new Error('panel module missing default export');
     const inst = new Panel({ engine, host: body, titleEl, ctx, close: closePanel });
+    if (mine !== turn) return;
     if (typeof inst.mount === 'function') await inst.mount();
+    if (mine !== turn) {
+      inst.destroy?.();
+      return;
+    }
     activeInstance = inst;
     activeTool = toolId;
     syncToolbarActive(toolId);
@@ -90,6 +104,7 @@ export function closePanel() {
   if (activeInstance && typeof activeInstance.destroy === 'function') {
     try { activeInstance.destroy(); } catch (e) { console.warn(e); }
   }
+  turn++;
   activeInstance = null;
   activeTool = null;
   if (host) { host.hidden = true; host.innerHTML = ''; }

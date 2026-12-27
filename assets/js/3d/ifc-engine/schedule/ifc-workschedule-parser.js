@@ -7,11 +7,10 @@
 //   IfcTask
 //     TaskTime: optional IfcTaskTime with ScheduleStart, ScheduleFinish
 //     IsNestedBy → child IfcTask (subtasks)
-//   IfcRelSequence: predecessor relations between IfcTasks
 
 import { splitParams } from '../parser/step-parser.js';
 import { parseRef, parseRefList } from '../geometry/step-helpers.js';
-import { extractEntityName } from '../parser/entity-name.js';
+import { extractEntityGuid, extractEntityName } from '../parser/entity-name.js';
 import { generateScheduleId } from './schedule-store.js';
 
 function unquoteString(raw) {
@@ -60,14 +59,35 @@ function buildAssignsToControlIndex(entityIndex) {
   return map;
 }
 
+/**
+ * GUIDs of the elements of tasks: results of a task (IfcRelAssignsToProduct, the element is the relating
+ * side) and what it works with (IfcRelAssignsToProcess, the task is the relating side).
+ */
+function buildElementsIndex(entityIndex) {
+  const map = new Map();
+  const put = (taskId, elementId) => {
+    const element = entityIndex.byExpressId(elementId);
+    const guid = element && extractEntityGuid(element.params);
+    if (guid) map.set(taskId, [...(map.get(taskId) || []), guid]);
+  };
+  for (const [type, taskIsRelated] of [['IfcRelAssignsToProduct', true], ['IfcRelAssignsToProcess', false]]) {
+    for (const rel of entityIndex.byType(type)) {
+      const parts = splitParams(rel.params);
+      const relating = parseRef(parts[6]);
+      for (const related of parseRefList(parts[4])) put(...(taskIsRelated ? [related, relating] : [relating, related]));
+    }
+  }
+  return map;
+}
+
 /** Get TaskTime entity referenced from an IfcTask. */
 function getTaskTime(entityIndex, taskExpressId) {
   const task = entityIndex.byExpressId(taskExpressId);
   if (!task) return null;
-  // IfcTask params (IFC4): GlobalId, OwnerHistory, Name, Description, ObjectType,
+  // IfcTask params (IFC4): GlobalId, OwnerHistory, Name, Description, ObjectType, Identification,
   //   LongDescription, Status, WorkMethod, IsMilestone, Priority, TaskTime, PredefinedType
   const parts = splitParams(task.params);
-  const taskTimeRef = parseRef(parts[10]);
+  const taskTimeRef = parseRef(parts[11]);
   if (!taskTimeRef) return null;
   const taskTime = entityIndex.byExpressId(taskTimeRef);
   if (!taskTime || !taskTime.type.startsWith('IFCTASKTIME')) return null;
@@ -110,6 +130,7 @@ export function parseIfcWorkSchedule(entityIndex, workScheduleExpressId) {
 
   const nests = buildNestsIndex(entityIndex);
   const assigns = buildAssignsToControlIndex(entityIndex);
+  const elements = buildElementsIndex(entityIndex);
 
   // Top-level tasks come via either IfcRelAssignsToControl OR IfcRelNests
   // from the IfcWorkSchedule.
@@ -135,8 +156,7 @@ export function parseIfcWorkSchedule(entityIndex, workScheduleExpressId) {
         name: taskName,
         parentId: parentTaskId ? String(parentTaskId) : null,
         start, end,
-        predecessors: [],   // IfcRelSequence parsing future work
-        entityLinks: [],
+        elements: elements.get(taskId) || [],
       });
       if (!projectStart || start < projectStart) projectStart = start;
       if (!projectEnd || end > projectEnd) projectEnd = end;

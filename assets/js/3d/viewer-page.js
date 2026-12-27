@@ -13,8 +13,10 @@
 console.log('[3d-viewer] module loaded — v58+ (lazy engine init)');
 
 import { tr as t } from './i18n.js';
+import { initToolMenu } from './ui/tool-menu.js';
 import { initLeftRail, openRailPanel, refreshRailPanel } from './ui/left-rail.js';
 import { initStatePersistence, restoreModelState } from './viewer-state-persistence.js';
+import { showIssuePins } from './issues.js';
 import { initViewerLink } from './viewer-link-receiver.js';
 
 const state = {
@@ -513,6 +515,8 @@ async function loadIfcFromStorage(fileMeta) {
             console.warn('[3d-viewer] auto-import os selhal:', e);
         }
 
+        showIssuePins(engine).catch(e => console.warn('[3d-viewer] pins of issues failed:', e));
+
         // Frame the camera only for the first model on an empty scene —
         // later loads keep whatever view the user has set. Race-safe for
         // concurrent batch lanes: the page-level flag makes sure exactly one
@@ -608,6 +612,9 @@ function removeModel(modelId) {
         }
     }
     state.loadedModels.delete(modelId);
+    if (eng) {
+        showIssuePins(eng).catch(e => console.warn('[3d-viewer] pins of issues failed:', e));
+    }
     // When the scene is empty, drop the federation anchor so the next loaded
     // model starts a fresh federation at its own origin.
     if (state.loadedModels.size === 0) {
@@ -1034,6 +1041,8 @@ function wireUI() {
         });
     }
 
+    initToolMenu(document.getElementById('v3dMoreTools'), document.getElementById('v3dToolMenu'));
+
     document.querySelectorAll('.v3d-tool').forEach(btn => {
         btn.addEventListener('click', async () => {
             const tool = btn.dataset.tool;
@@ -1048,7 +1057,7 @@ function wireUI() {
                 panels.ensureRegistered();
                 if (panels.requiresEngine(tool)) {
                     const engine = await getEngine();
-                    await togglePanel(tool, engine, { state, t, setStatus });
+                    await togglePanel(tool, engine, { state, t, setStatus, openPanel: openToolPanel });
                 } else {
                     await togglePanel(tool, null, { state, t, setStatus });
                 }
@@ -1238,16 +1247,12 @@ function wireSelectionInteractions(engine, canvas) {
     // plane handle while the panel is closed. No-op if it is already open
     // (otherwise togglePanel would close it).
     async function openSectionPanel() {
-        const [{ togglePanel, getActiveTool }, panels] = await Promise.all([
-            import('./ui/panel-manager.js'),
-            import('./panels/index.js'),
-        ]);
-        if (getActiveTool() === 'clip') {
-            return;
+        const { getActiveTool } = await import('./ui/panel-manager.js');
+        if (getActiveTool() !== 'clip') {
+            await openToolPanel('clip');
         }
-        panels.ensureRegistered();
-        await togglePanel('clip', engine, { state, t, setStatus });
     }
+
 
     // Wheel zoom moves the camera — don't pay for hover raycasts mid-gesture
     canvas.addEventListener('wheel', () => {
@@ -1263,7 +1268,7 @@ function wireSelectionInteractions(engine, canvas) {
             hoverRaf = 0;
             // Camera interactions must never pay for a full-scene pick: any
             // held button = orbit/pan drag, recent wheel = zoom in progress.
-            if (e.buttons !== 0) {
+            if (e.buttons !== 0 || engine.isWalking()) {
                 return;
             }
             if (performance.now() - lastWheel < 200) {
@@ -1297,7 +1302,7 @@ function wireSelectionInteractions(engine, canvas) {
     });
 
     canvas.addEventListener('mousedown', (e) => {
-        if (e.button !== 0) {
+        if (e.button !== 0 || engine.isWalking()) {
             return;
         }  // left button only
         dragStart = { x: e.clientX, y: e.clientY, isShift: e.shiftKey };
@@ -1327,6 +1332,13 @@ function wireSelectionInteractions(engine, canvas) {
                 dragStart = null;
                 return;
             }
+            const issue = engine.pinAt?.(e.clientX, e.clientY);
+            if (issue) {
+                openToolPanel('issues', { issue });
+                BOX.hidden = true;
+                dragStart = null;
+                return;
+            }
             // Click: single pick
             const hit = engine.pickEntity(e.clientX, e.clientY);
             if (!hit) {
@@ -1341,6 +1353,17 @@ function wireSelectionInteractions(engine, canvas) {
         BOX.hidden = true;
         dragStart = null;
     });
+}
+
+/** Opens a tool with extra context, e.g. a certain issue; panels get it as ctx.openPanel. */
+async function openToolPanel(tool, more = {}) {
+    const [{ openPanel }, panels, engine] = await Promise.all([
+        import('./ui/panel-manager.js'),
+        import('./panels/index.js'),
+        getEngine(),
+    ]);
+    panels.ensureRegistered();
+    await openPanel(tool, engine, { state, t, setStatus, openPanel: openToolPanel, ...more });
 }
 
 function boot() {

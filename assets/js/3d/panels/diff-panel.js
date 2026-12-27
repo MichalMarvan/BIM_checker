@@ -1,189 +1,139 @@
-// Diff — compare two loaded IFC models.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Michal Marvan
+//
+// Two versions of a model: added elements are green, removed red, changed yellow, the rest fades.
 
-const TABS = [
-  { key: 'added', label: '＋ Přidáno' },
-  { key: 'removed', label: '− Odebráno' },
-  { key: 'modified', label: 'Δ Změněno' },
-  { key: 'moved', label: '⇄ Přesunuto' },
-];
-const MAX_ROWS = 100;
+import { tr } from '../i18n.js';
+import { emptyState, escapeHtml, message, nextFrame, pick, swatch } from './panel-kit.js';
+
+const COLORS = { added: 0x16a34a, removed: 0xdc2626, changed: 0xf59e0b };
+const FADED = 0.12;
+const ROWS = 200;
+const MAX_CHANGES = 12;
+
+// The result survives closing the panel, so it can be opened again after looking at an element.
+let last = null;
 
 export default class DiffPanel {
-  constructor({ engine, host, titleEl }) {
-    this.engine = engine;
-    this.host = host;
-    this.result = null;
-    this.activeTab = 'added';
-    this.busy = false;
-    this.msg = null;       // { type, text }
-    this.selA = null;
-    this.selB = null;
-    this._pulse = null;
-    titleEl.textContent = 'Porovnání verzí (diff)';
-  }
-
-  mount() { this._render(); }
-
-  _render() {
-    const models = this.engine.getModels?.() || [];
-    if (models.length < 2) {
-      this.host.innerHTML = `
-        <div class="v3d-panel__empty">
-          <div class="v3d-panel__empty-icon">🔀</div>
-          <p>Pro porovnání verzí načtěte<br>alespoň dva modely.</p>
-        </div>`;
-      return;
+    constructor({ engine, host, titleEl }) {
+        this.engine = engine;
+        this.host = host;
+        titleEl.textContent = tr('viewer3d.tool.diff');
     }
-    if (this.selA === null) this.selA = models[0].modelId;
-    if (this.selB === null) this.selB = models[1].modelId;
 
-    const opts = (sel) => models.map(m =>
-      `<option value="${m.modelId}" ${m.modelId === sel ? 'selected' : ''}>${escapeHtml(m.name)}</option>`).join('');
-
-    this.host.innerHTML = `
-      <div class="v3d-panel__field">
-        <label>Verze A (starší)</label>
-        <select class="v3d-panel__select" data-role="a" ${this.busy ? 'disabled' : ''}>${opts(this.selA)}</select>
-      </div>
-      <div class="v3d-panel__field">
-        <label>Verze B (novější)</label>
-        <select class="v3d-panel__select" data-role="b" ${this.busy ? 'disabled' : ''}>${opts(this.selB)}</select>
-      </div>
-      <button class="v3d-panel__btn v3d-panel__btn--primary v3d-panel__btn--block" data-role="run" ${this.busy ? 'disabled' : ''}>🔀 Porovnat verze</button>
-      ${this.busy ? '<div class="v3d-panel__progress" data-role="prog"><span></span></div><p class="v3d-panel__hint">Porovnávám modely…</p>' : ''}
-      ${this.msg ? `<div class="v3d-panel__msg v3d-panel__msg--${this.msg.type}">${escapeHtml(this.msg.text)}</div>` : ''}
-      ${this._resultHtml()}
-    `;
-
-    this.host.querySelector('[data-role="a"]').addEventListener('change', (e) => { this.selA = e.target.value; });
-    this.host.querySelector('[data-role="b"]').addEventListener('change', (e) => { this.selB = e.target.value; });
-    this.host.querySelector('[data-role="run"]').addEventListener('click', () => this._run());
-
-    if (this.result) {
-      this.host.querySelectorAll('[data-tab]').forEach(b => b.addEventListener('click', () => {
-        this.activeTab = b.dataset.tab;
-        this._render();
-      }));
-      this._bindRowFocus();
+    mount() {
+        const models = this.engine.getModels();
+        if (models.length < 2) {
+            this.host.innerHTML = emptyState('🔀', tr('viewer3d.diff.loadTwo'));
+            return;
+        }
+        const known = last?.engine === this.engine && [last.older, last.newer].every(id => models.some(model => model.modelId === id)) ? last : null;
+        const options = chosen => models.map(model => `<option value="${escapeHtml(model.modelId)}"${model.modelId === chosen ? ' selected' : ''}>${escapeHtml(model.name)}</option>`).join('');
+        this.host.innerHTML = `
+            <div class="v3d-panel__section">
+                <div class="v3d-panel__field"><label>${tr('viewer3d.diff.older')}</label><select class="v3d-panel__select" data-role="older">${options(known?.older ?? models[0].modelId)}</select></div>
+                <div class="v3d-panel__field"><label>${tr('viewer3d.diff.newer')}</label><select class="v3d-panel__select" data-role="newer">${options(known?.newer ?? models[1].modelId)}</select></div>
+                <button type="button" class="v3d-panel__btn v3d-panel__btn--primary v3d-panel__btn--block" data-act="run">${tr('viewer3d.diff.run')}</button>
+            </div>
+            <div data-role="results"></div>`;
+        this.host.addEventListener('click', event => this._click(event));
+        if (known) {
+            this.result = known.result;
+            this._show('changed');
+        }
     }
-    if (this.busy) this._startPulse();
-  }
 
-  _resultHtml() {
-    const r = this.result;
-    if (!r) return '';
-    const counts = {
-      added: r.added?.length || 0,
-      removed: r.removed?.length || 0,
-      modified: r.modified?.length || 0,
-      moved: r.moved?.length || 0,
-    };
-    const total = counts.added + counts.removed + counts.modified + counts.moved;
-    const summary = total === 0
-      ? '<div class="v3d-panel__msg v3d-panel__msg--ok">✓ Modely jsou shodné — žádné rozdíly.</div>'
-      : `<div class="v3d-panel__pills">
-           <span class="v3d-panel__badge">＋ ${counts.added}</span>
-           <span class="v3d-panel__badge">− ${counts.removed}</span>
-           <span class="v3d-panel__badge">Δ ${counts.modified}</span>
-           <span class="v3d-panel__badge">⇄ ${counts.moved}</span>
-         </div>
-         <p class="v3d-panel__hint">Beze změny: ${r.unchanged_count ?? '?'} prvků</p>`;
-    const tabs = TABS.map(t =>
-      `<button class="v3d-pill${this.activeTab === t.key ? ' active' : ''}" data-tab="${t.key}">${t.label} (${counts[t.key]})</button>`).join('');
-    return `
-      <div class="v3d-panel__section">
-        <h4>Výsledek</h4>
-        ${summary}
-        ${total > 0 ? `<div class="v3d-panel__pills">${tabs}</div>${this._rowsHtml()}` : ''}
-      </div>`;
-  }
+    destroy() {}
 
-  _rowsHtml() {
-    const rows = this.result?.[this.activeTab] || [];
-    if (rows.length === 0) return '<p class="v3d-panel__hint">V této kategorii nejsou žádné prvky.</p>';
-    const html = rows.slice(0, MAX_ROWS).map((row, i) => {
-      const ref = row.v2 || row.v1 || row;   // modified/moved nest refs under v1/v2
-      const sub = this.activeTab === 'modified'
-        ? `${row.changes?.length || 0} změněných vlastností`
-        : (ref.guid || '#' + (ref.expressId ?? '?'));
-      const canFocus = ref.modelId && ref.expressId && typeof this.engine.focusEntity === 'function';
-      return `
-        <div class="v3d-panel__item" data-row="${i}">
-          <div class="v3d-panel__item-main">
-            <div class="v3d-panel__item-title">${escapeHtml(ref.ifcType || '?')} ${escapeHtml(ref.name || '')}</div>
-            <div class="v3d-panel__item-sub">${escapeHtml(String(sub))}</div>
-          </div>
-          ${canFocus ? `<button class="v3d-panel__item-btn" data-focus="${i}" title="Přiblížit kameru">📷</button>` : ''}
-        </div>`;
-    }).join('');
-    const more = rows.length > MAX_ROWS
-      ? `<p class="v3d-panel__hint">Zobrazeno prvních ${MAX_ROWS} z ${rows.length} prvků.</p>` : '';
-    return html + more;
-  }
-
-  _bindRowFocus() {
-    this.host.querySelectorAll('[data-focus]').forEach(b => b.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const row = (this.result?.[this.activeTab] || [])[parseInt(b.dataset.focus, 10)];
-      const ref = row?.v2 || row?.v1 || row;
-      if (ref?.modelId && ref?.expressId) this.engine.focusEntity?.(ref.modelId, ref.expressId);
-    }));
-  }
-
-  async _run() {
-    if (this.busy) return;
-    if (this.selA === this.selB) {
-      this.msg = { type: 'warn', text: 'Vyberte dva různé modely.' };
-      this._render();
-      return;
+    async _run() {
+        const [older, newer] = ['older', 'newer'].map(role => this.host.querySelector(`[data-role="${role}"]`).value);
+        const box = this.host.querySelector('[data-role="results"]');
+        if (older === newer) {
+            box.innerHTML = message('warn', tr('viewer3d.diff.pickTwo'));
+            return;
+        }
+        box.innerHTML = message('ok', tr('viewer3d.diff.working'));
+        await nextFrame();
+        this.result = this.engine.computeDiff(older, newer);
+        last = { engine: this.engine, older, newer, result: this.result };
+        this._paint(older);
+        this._show(['changed', 'added', 'removed'].find(kind => this.result[kind].length) || 'changed');
     }
-    if (typeof this.engine.computeDiff !== 'function') {
-      this.msg = { type: 'warn', text: 'Porovnání verzí není v této verzi engine k dispozici.' };
-      this._render();
-      return;
+
+    _items(kind) {
+        return this.result[kind].map(entry => entry.v2 || entry);
     }
-    this.busy = true;
-    this.msg = null;
-    this.result = null;
-    this._render();
-    await new Promise(r => setTimeout(r, 50)); // let the progress bar paint
-    try {
-      this.result = this.engine.computeDiff(this.selA, this.selB);
-      this.activeTab = 'added';
-      if (this.result?.stats?.error) {
-        this.msg = { type: 'err', text: 'Diff selhal: ' + this.result.stats.error };
-        this.result = null;
-      }
-    } catch (e) {
-      console.error(e);
-      this.msg = { type: 'err', text: 'Diff selhal: ' + (e.message || e) };
+
+    _paint(older) {
+        const { engine } = this;
+        const removed = new Set(this.result.removed.map(item => item.expressId));
+        engine.showAll();
+        engine.clearHighlights();
+        engine.hideEntities(engine.search({ modelId: older, drawn: true, limit: Number.MAX_SAFE_INTEGER }).filter(item => !removed.has(item.expressId)));
+        engine.setEntityOpacity(this.result.same, FADED);
+        engine.highlight(Object.keys(COLORS).flatMap(kind => this._items(kind).map(item => ({ ...item, color: COLORS[kind] }))));
     }
-    this._stopPulse();
-    this.busy = false;
-    this._render();
-  }
 
-  _startPulse() {
-    this._stopPulse();
-    const span = this.host.querySelector('[data-role="prog"] span');
-    if (!span) return;
-    let w = 10, dir = 1;
-    span.style.width = w + '%';
-    this._pulse = setInterval(() => {
-      w += dir * 8;
-      if (w >= 90) dir = -1;
-      else if (w <= 10) dir = 1;
-      span.style.width = w + '%';
-    }, 150);
-  }
+    _show(kind) {
+        this.kind = kind;
+        const { result } = this;
+        const box = this.host.querySelector('[data-role="results"]');
+        const total = Object.keys(COLORS).reduce((sum, name) => sum + result[name].length, 0);
+        if (!total) {
+            box.innerHTML = message('ok', tr('viewer3d.diff.equal'));
+            return;
+        }
+        const entries = result[kind];
+        box.innerHTML = `
+            ${Object.entries(COLORS).map(([name, color]) => `
+                <button type="button" class="v3d-row${name === kind ? ' is-active' : ''}" data-kind="${name}">
+                    ${swatch(color)}<span class="v3d-row__title">${tr(`viewer3d.diff.${name}`)}</span><span class="v3d-row__count">${result[name].length}</span>
+                </button>`).join('')}
+            <p class="v3d-panel__hint">${tr('viewer3d.diff.same', { count: result.same.length })}</p>
+            <div class="v3d-panel__row v3d-panel__field">
+                <button type="button" class="v3d-panel__btn v3d-panel__btn--sm" data-act="select">${tr('viewer3d.kit.selectAll')}</button>
+                <button type="button" class="v3d-panel__btn v3d-panel__btn--sm" data-act="clear">↺ ${tr('viewer3d.diff.clear')}</button>
+            </div>
+            <hr class="v3d-panel__divider">
+            ${entries.slice(0, ROWS).map((entry, i) => {
+        const item = entry.v2 || entry;
+        return `
+                <button type="button" class="v3d-row" data-entry="${i}">
+                    <span class="v3d-row__title">${escapeHtml(item.name || `#${item.expressId}`)}</span>
+                    <span class="v3d-row__sub">${escapeHtml(item.ifcType)}</span>
+                    ${entry.changes ? `<span class="v3d-row__sub v3d-changes">${this._changes(entry.changes)}</span>` : ''}
+                </button>`;
+    }).join('')}
+            ${entries.length > ROWS ? `<p class="v3d-panel__hint">${tr('viewer3d.kit.firstRows', { count: ROWS })}</p>` : ''}`;
+    }
 
-  _stopPulse() {
-    if (this._pulse) { clearInterval(this._pulse); this._pulse = null; }
-  }
+    _changes(changes) {
+        const name = ({ kind, name: detail }) => (kind === 'property' ? detail.slice(detail.indexOf('.') + 1) : kind === 'attribute' ? tr(`viewer3d.diff.attribute.${detail}`) : tr(`viewer3d.diff.kind.${kind}`));
+        const lines = changes.slice(0, MAX_CHANGES).map(change => (change.kind === 'position'
+            ? escapeHtml(tr('viewer3d.diff.moved', { distance: change.to.toFixed(3) }))
+            : `${escapeHtml(name(change))}: <s>${escapeHtml(change.from || '–')}</s> → <b>${escapeHtml(change.to || '–')}</b>`));
+        return [...lines, ...(changes.length > MAX_CHANGES ? [tr('viewer3d.diff.more', { count: changes.length - MAX_CHANGES })] : [])].join('<br>');
+    }
 
-  destroy() { this._stopPulse(); }
-}
-
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    _click(event) {
+        const target = event.target.closest('[data-act], [data-kind], [data-entry]');
+        if (!target) {
+            return;
+        }
+        const { act, kind, entry } = target.dataset;
+        if (act === 'run') {
+            this._run();
+        } else if (kind) {
+            this._show(kind);
+        } else if (entry) {
+            pick(this.engine, [this._items(this.kind)[Number(entry)]]);
+        } else if (act === 'select') {
+            pick(this.engine, this._items(this.kind));
+        } else if (act === 'clear') {
+            this.engine.clearHighlights();
+            this.engine.showAll();
+            last = null;
+            this.host.querySelector('[data-role="results"]').innerHTML = '';
+        }
+    }
 }

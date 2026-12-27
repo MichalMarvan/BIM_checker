@@ -1,236 +1,213 @@
-// Phase 6.5.1 — Walk mode (FPS-style first-person navigation).
-//
-// Controls:
-//   W/A/S/D     — move forward/left/back/right (XZ plane)
-//   Mouse drag  — yaw + pitch (also pointer-lock supported)
-//   Space       — jump
-//   Shift       — run (1.8x speed)
-//   Q / E       — manual fly up/down (when gravity disabled)
-//   ESC         — exit walk mode
-//
-// Physics:
-//   gravity = -9.81 m/s²
-//   eye height = 1.7m above ground (raycast down from camera)
-//   move speed = 3 m/s walk, 5.4 m/s run
-//   collision raycast forward: if hit within 0.4m, slide along surface normal
-//
-// OrbitControls is disabled while walking. On exit, controls re-enabled and
-// camera target is set 5m in front of camera so orbit doesn't snap.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Michal Marvan
+// Walking through the model: eyes at the height of a person, solid floors and walls, doors can be
+// walked through. With `fly` nothing is solid and the height is free.
 
 import * as THREE from 'three';
+import { resolveMergedFace } from './merged-model.js';
+import { isClippedOut, isPickable } from './selection.js';
 
-const GRAVITY = -9.81;
-const WALK_SPEED = 3.0;
-const RUN_SPEED = 5.4;
-const JUMP_VELOCITY = 4.5;
 const EYE_HEIGHT = 1.7;
-const COLLISION_RADIUS = 0.4;
-const MOUSE_SENSITIVITY = 0.0025;
+const STEP = 0.6;
+const BODY = 0.35;
+const WALK_SPEED = 3;
+const RUN_SPEED = 7;
+const TURN_SPEED = 1.6;
+const CLIMB_SPEED = 3;
+const FALL_SPEED = 9;
+const DEPTH = 200;
+const VIEW_ANGLE = 70;
+const LOOK_SPEED = 0.004;
+const MAX_FRAME = 0.1;
+const UP = new THREE.Vector3(0, 1, 0);
+const DOWN = new THREE.Vector3(0, -1, 0);
+const PASSABLE = new Set(['IFCDOOR', 'IFCSPACE', 'IFCOPENINGELEMENT', 'IFCANNOTATION', 'IFCGRID', 'IFCVIRTUALELEMENT']);
+const KEYS = {
+    KeyW: 'forward', ArrowUp: 'forward', KeyS: 'back', ArrowDown: 'back', KeyA: 'left', KeyD: 'right',
+    ArrowLeft: 'turnLeft', ArrowRight: 'turnRight', KeyE: 'up', KeyQ: 'down', ShiftLeft: 'run', ShiftRight: 'run'
+};
 
 export class WalkMode {
-  constructor(viewerCore) {
-    this._viewer = viewerCore;
-    this._active = false;
-    this._keys = new Set();
-    this._velocityY = 0;
-    this._yaw = 0;
-    this._pitch = 0;
-    this._lastTime = null;
-    this._raycaster = new THREE.Raycaster();
-    this._mouseDownPos = null;
-    this._draggingLook = false;
-    this._gravityEnabled = true;
+    constructor(viewer) {
+        this._viewer = viewer;
+        this._active = false;
+        this._pressed = new Set();
+        this._raycaster = new THREE.Raycaster();
+        this._listeners = [
+            [window, 'keydown', event => this._key(event, true)],
+            [window, 'keyup', event => this._key(event, false)],
+            [window, 'blur', () => this._pressed.clear()],
+            [viewer._canvas, 'pointerdown', event => {
+                this._look = event.button === 0 ? [event.clientX, event.clientY] : null;
+            }],
+            [window, 'pointermove', event => this._drag(event)],
+            [window, 'pointerup', () => {
+                this._look = null;
+            }]
+        ];
+    }
 
-    // Bound handlers (so we can remove them later)
-    this._onKeyDown = this._handleKeyDown.bind(this);
-    this._onKeyUp = this._handleKeyUp.bind(this);
-    this._onMouseDown = this._handleMouseDown.bind(this);
-    this._onMouseMove = this._handleMouseMove.bind(this);
-    this._onMouseUp = this._handleMouseUp.bind(this);
-  }
+    isActive() {
+        return this._active;
+    }
 
-  isActive() { return this._active; }
-  setGravityEnabled(enabled) { this._gravityEnabled = !!enabled; }
-
-  start() {
-    if (this._active) return;
-    this._active = true;
-    this._velocityY = 0;
-    this._lastTime = null;
-
-    // Initialize yaw/pitch from current camera orientation
-    const cam = this._viewer._camera;
-    const target = this._viewer._controls.target;
-    const dir = new THREE.Vector3().subVectors(target, cam.position).normalize();
-    this._yaw = Math.atan2(-dir.x, -dir.z);
-    this._pitch = Math.asin(Math.max(-1, Math.min(1, dir.y)));
-
-    // Disable orbit controls
-    this._viewer._controls.enabled = false;
-
-    // Listeners
-    window.addEventListener('keydown', this._onKeyDown);
-    window.addEventListener('keyup', this._onKeyUp);
-    const canvas = this._viewer._canvas;
-    canvas.addEventListener('pointerdown', this._onMouseDown);
-    window.addEventListener('pointermove', this._onMouseMove);
-    window.addEventListener('pointerup', this._onMouseUp);
-  }
-
-  stop() {
-    if (!this._active) return;
-    this._active = false;
-    this._keys.clear();
-
-    window.removeEventListener('keydown', this._onKeyDown);
-    window.removeEventListener('keyup', this._onKeyUp);
-    const canvas = this._viewer._canvas;
-    canvas.removeEventListener('pointerdown', this._onMouseDown);
-    window.removeEventListener('pointermove', this._onMouseMove);
-    window.removeEventListener('pointerup', this._onMouseUp);
-
-    // Re-enable orbit + reset target ahead of camera so zoom etc. feels natural
-    const controls = this._viewer._controls;
-    const cam = this._viewer._camera;
-    const dir = this._getLookDirection();
-    controls.target.copy(cam.position).addScaledVector(dir, 5);
-    controls.enabled = true;
-    controls.update();
-  }
-
-  /** Per-frame tick called from render loop. */
-  tick() {
-    if (!this._active) return;
-    const now = performance.now();
-    const dt = this._lastTime !== null && this._lastTime !== undefined ? Math.min((now - this._lastTime) / 1000, 0.1) : 0;
-    this._lastTime = now;
-    if (dt === 0) return;
-
-    const cam = this._viewer._camera;
-    const speed = this._keys.has('shift') ? RUN_SPEED : WALK_SPEED;
-    const dir = this._getLookDirection();
-    // Project to XZ plane for horizontal movement
-    const forward = new THREE.Vector3(dir.x, 0, dir.z).normalize();
-    const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0)).normalize();
-
-    // Compute desired horizontal motion
-    const move = new THREE.Vector3();
-    if (this._keys.has('w')) move.add(forward);
-    if (this._keys.has('s')) move.sub(forward);
-    if (this._keys.has('d')) move.add(right);
-    if (this._keys.has('a')) move.sub(right);
-    if (move.lengthSq() > 0) {
-      move.normalize().multiplyScalar(speed * dt);
-      // Forward collision: short raycast in move direction
-      this._raycaster.set(cam.position, move.clone().normalize());
-      this._raycaster.far = COLLISION_RADIUS + move.length();
-      const meshes = this._collectModelMeshes();
-      const hits = this._raycaster.intersectObjects(meshes, false);
-      if (hits.length > 0 && hits[0].distance < COLLISION_RADIUS + move.length()) {
-        // Slide along surface: project move onto plane perpendicular to hit normal
-        const normal = hits[0].face?.normal
-          ? hits[0].face.normal.clone().transformDirection(hits[0].object.matrixWorld).normalize()
-          : null;
-        if (normal) {
-          const slid = move.clone().sub(normal.multiplyScalar(move.dot(normal)));
-          cam.position.add(slid);
+    /** @param {[number, number, number]} point - place on a floor in the scene */
+    start(point, { fly = false } = {}) {
+        const viewer = this._viewer;
+        this._fly = fly;
+        if (!this._active) {
+            viewer.setProjection('perspective');
+            const ahead = new THREE.Vector3().subVectors(viewer._controls.target, viewer._camera.position);
+            this._yaw = Math.atan2(-ahead.x, -ahead.z);
+            this._viewAngle = viewer._camera.fov;
+            viewer._camera.fov = VIEW_ANGLE;
+            viewer._camera.updateProjectionMatrix();
+            viewer._controls.enabled = false;
+            this._listeners.forEach(([target, type, listener]) => target.addEventListener(type, listener));
         }
-      } else {
-        cam.position.add(move);
-      }
+        this._active = true;
+        this._pitch = 0;
+        this._last = null;
+        viewer._camera.position.set(point[0], point[1] + EYE_HEIGHT, point[2]);
+        this._turnCamera();
     }
 
-    // Vertical: gravity + jump (or manual fly with Q/E if gravity off)
-    if (this._gravityEnabled) {
-      this._velocityY += GRAVITY * dt;
-      cam.position.y += this._velocityY * dt;
-
-      // Ground raycast: from a point above camera, downward, find ground
-      const probe = cam.position.clone(); probe.y += 0.1;
-      this._raycaster.set(probe, new THREE.Vector3(0, -1, 0));
-      this._raycaster.far = 100;
-      const meshes = this._collectModelMeshes();
-      const hits = this._raycaster.intersectObjects(meshes, false);
-      if (hits.length > 0) {
-        const groundY = hits[0].point.y;
-        const eyeY = groundY + EYE_HEIGHT;
-        if (cam.position.y < eyeY) {
-          cam.position.y = eyeY;
-          this._velocityY = 0;
+    stop() {
+        if (!this._active) {
+            return;
         }
-      }
-    } else {
-      // Free fly with Q/E
-      if (this._keys.has('q')) cam.position.y -= speed * dt;
-      if (this._keys.has('e')) cam.position.y += speed * dt;
+        this._active = false;
+        this._pressed.clear();
+        this._look = null;
+        this._listeners.forEach(([target, type, listener]) => target.removeEventListener(type, listener));
+        const { _camera: camera, _controls: controls } = this._viewer;
+        camera.fov = this._viewAngle;
+        camera.updateProjectionMatrix();
+        controls.enabled = true;
+        controls.update();
     }
 
-    // Apply yaw/pitch to camera orientation
-    cam.rotation.order = 'YXZ';
-    cam.rotation.y = this._yaw;
-    cam.rotation.x = this._pitch;
-    cam.rotation.z = 0;
-  }
-
-  _getLookDirection() {
-    return new THREE.Vector3(
-      -Math.sin(this._yaw) * Math.cos(this._pitch),
-      Math.sin(this._pitch),
-      -Math.cos(this._yaw) * Math.cos(this._pitch),
-    );
-  }
-
-  _collectModelMeshes() {
-    const out = [];
-    for (const { meshes } of this._viewer._models.values()) {
-      for (const m of meshes) {
-        if (m.visible) out.push(m);
-      }
+    /** Buttons on the screen: 'forward' | 'back' | 'left' | 'right' | 'turnLeft' | 'turnRight' | 'up' | 'down' | 'run' */
+    press(direction, down) {
+        if (down) {
+            this._pressed.add(direction);
+        } else {
+            this._pressed.delete(direction);
+        }
     }
-    return out;
-  }
 
-  _handleKeyDown(e) {
-    if (!this._active) return;
-    if (e.key === 'Escape') { this.stop(); return; }
-    const k = e.key.toLowerCase();
-    if (k === ' ') {
-      // Jump only when on ground (velocityY ~= 0)
-      if (Math.abs(this._velocityY) < 0.1) this._velocityY = JUMP_VELOCITY;
-      e.preventDefault();
-      return;
+    /** Called for every frame. */
+    tick() {
+        const now = performance.now();
+        if (this._last !== null) {
+            this.step(Math.min((now - this._last) / 1000, MAX_FRAME));
+        }
+        this._last = now;
     }
-    if (['w', 'a', 's', 'd', 'q', 'e', 'shift'].includes(k)) {
-      this._keys.add(k);
-      e.preventDefault();
+
+    step(seconds) {
+        const camera = this._viewer._camera;
+        const axis = (plus, minus) => Number(this._pressed.has(plus)) - Number(this._pressed.has(minus));
+        const speed = this._pressed.has('run') ? RUN_SPEED : WALK_SPEED;
+        this._yaw += axis('turnLeft', 'turnRight') * TURN_SPEED * seconds;
+        const ahead = new THREE.Vector3(-Math.sin(this._yaw), 0, -Math.cos(this._yaw));
+        const right = new THREE.Vector3().crossVectors(ahead, UP);
+        const move = ahead.multiplyScalar(axis('forward', 'back')).addScaledVector(right, axis('right', 'left'));
+        if (move.lengthSq() > 0) {
+            this._move(move.normalize().multiplyScalar(speed * seconds));
+        }
+        if (this._fly) {
+            camera.position.y += axis('up', 'down') * speed * seconds;
+        } else {
+            this._followFloor(seconds);
+        }
+        this._turnCamera();
     }
-  }
 
-  _handleKeyUp(e) {
-    if (!this._active) return;
-    const k = e.key.toLowerCase();
-    if (this._keys.has(k)) this._keys.delete(k);
-  }
+    _move(move) {
+        const { position } = this._viewer._camera;
+        const wall = this._fly ? null : this._wallAhead(move);
+        if (!wall) {
+            position.add(move);
+            return;
+        }
+        // Slide along the wall unless something else is in the way.
+        const along = move.clone().addScaledVector(wall, -move.dot(wall));
+        if (along.lengthSq() > 1e-8 && !this._wallAhead(along)) {
+            position.add(along);
+        }
+    }
 
-  _handleMouseDown(e) {
-    if (!this._active) return;
-    if (e.button !== 0) return;
-    this._mouseDownPos = { x: e.clientX, y: e.clientY };
-    this._draggingLook = true;
-  }
+    /** @returns {THREE.Vector3|null} horizontal normal of a wall closer than the body needs */
+    _wallAhead(move) {
+        const direction = move.clone().normalize();
+        for (const height of [STEP + 0.05, EYE_HEIGHT]) {
+            const from = this._viewer._camera.position.clone();
+            from.y += height - EYE_HEIGHT;
+            const hit = this._firstHit(from, direction, BODY + move.length());
+            if (hit) {
+                const normal = hit.face.normal.clone().transformDirection(hit.object.matrixWorld).setY(0);
+                return normal.lengthSq() > 1e-6 ? normal.normalize() : direction;
+            }
+        }
+        return null;
+    }
 
-  _handleMouseMove(e) {
-    if (!this._active || !this._draggingLook || !this._mouseDownPos) return;
-    const dx = e.clientX - this._mouseDownPos.x;
-    const dy = e.clientY - this._mouseDownPos.y;
-    this._mouseDownPos = { x: e.clientX, y: e.clientY };
-    this._yaw -= dx * MOUSE_SENSITIVITY;
-    this._pitch -= dy * MOUSE_SENSITIVITY;
-    this._pitch = Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, this._pitch));
-  }
+    _followFloor(seconds) {
+        const { position } = this._viewer._camera;
+        const from = position.clone();
+        from.y += STEP - EYE_HEIGHT;
+        const floor = this._firstHit(from, DOWN, DEPTH);
+        if (floor) {
+            const rise = floor.point.y + EYE_HEIGHT - position.y;
+            position.y += Math.max(-FALL_SPEED * seconds, Math.min(CLIMB_SPEED * seconds, rise));
+        }
+    }
 
-  _handleMouseUp() {
-    this._draggingLook = false;
-    this._mouseDownPos = null;
-  }
+    _firstHit(from, direction, far) {
+        const raycaster = this._raycaster;
+        raycaster.set(from, direction);
+        raycaster.far = far;
+        const planes = this._viewer._activeSectionPlanes();
+        const meshes = [...this._viewer._models.values()].flatMap(model => model.meshes.filter(isPickable));
+        return raycaster.intersectObjects(meshes, false).find(hit => !isClippedOut(hit.point, planes) && !this._isPassable(hit));
+    }
+
+    _isPassable({ object, faceIndex }) {
+        const { merged, mergedTable, modelId, ifcType } = object.userData;
+        if (!merged) {
+            return PASSABLE.has(ifcType);
+        }
+        const row = resolveMergedFace(mergedTable, faceIndex);
+        const hidden = object.geometry.getAttribute('elemHide');
+        return !row || hidden?.array[row.vertStart] > 0.98
+            || PASSABLE.has(this._viewer._models.get(modelId)?.elementInfo?.get(row.expressId)?.ifcType);
+    }
+
+    _turnCamera() {
+        const { _camera: camera, _controls: controls } = this._viewer;
+        const flat = Math.cos(this._pitch);
+        const ahead = new THREE.Vector3(-Math.sin(this._yaw) * flat, Math.sin(this._pitch), -Math.cos(this._yaw) * flat);
+        // Turning around the point ahead continues from here when the walk ends.
+        controls.target.copy(camera.position).add(ahead);
+        camera.lookAt(controls.target);
+    }
+
+    _key(event, down) {
+        const direction = KEYS[event.code];
+        if (!direction || event.ctrlKey || event.metaKey || event.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName) && event.target.type !== 'checkbox') {
+            return;
+        }
+        event.preventDefault();
+        this.press(direction, down);
+    }
+
+    _drag(event) {
+        if (!this._look) {
+            return;
+        }
+        this._yaw += (event.clientX - this._look[0]) * LOOK_SPEED;
+        this._pitch = Math.max(-1.4, Math.min(1.4, this._pitch + (event.clientY - this._look[1]) * LOOK_SPEED));
+        this._look = [event.clientX, event.clientY];
+    }
 }

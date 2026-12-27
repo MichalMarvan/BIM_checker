@@ -17,6 +17,15 @@ All notable changes to this project will be documented in this file.
 - **3D viewer:** area measurement no longer returns zero when the first points lie on one line
 - **3D viewer:** visible tools and panels are available in English as well as Czech
 
+- Elements that share a GUID with another element no longer disappear from search, tree and tables of the 3D viewer
+
+### Added
+- **3D viewer: all tools are on** and work with one selection: search (text or meaning), model tree, colours, saved selections, element table, issues with pins and BCF, image, PDF report and shared links
+- **3D viewer, clashes:** computed on the real shape with the size of the overlap; touching elements are not reported; optional minimum gap; an issue can be made from a clash
+- **3D viewer, two versions:** added, removed and changed elements in colours, with the old and new values
+- **3D viewer, construction progress:** schedule by storeys, from CSV, MS Project, Primavera or the IFC file, with playback
+- **3D viewer, walking** with solid floors and walls, **coordinates** of a point in S-JTSK and GPS, and **3D Tiles export** with an editable position
+
 ### Changed
 - CI uses the `development` commit of the buildingSMART/IDS corpus with no accepted mismatches
 

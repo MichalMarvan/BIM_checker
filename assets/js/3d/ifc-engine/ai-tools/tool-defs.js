@@ -119,13 +119,12 @@ export const TOOL_DEFINITIONS = [
     type: 'function',
     function: {
       name: 'semantic_search',
-      description: 'Phase 6.13 RAG. Sémanticky vyhledá entity v IFC modelu pomocí dotazu v přirozeném jazyce (CZ nebo EN). Funguje na lokálních embeddings (transformers.js, MiniLM-L6-v2). Pro otázky typu "find walls thicker than 200mm on storey 2", "co je v té místnosti za HVAC", "find all railings", "co se liší od standardu". Vrací top-k nejrelevantnějších entit/storey/model summaries s skóre. Auto-indexuje při prvním použití (~30s download modelu, pak instant z cache). Returns: [{ chunk: { modelId, level, refExpressId, ifcType, name, text }, score }]',
+      description: 'Najde prvky, jejichž popis (typ, název, podlaží, vlastnosti) je významem nejblíž dotazu v přirozeném jazyce, česky i anglicky. Vhodné, když přesné hledání podle názvu nebo vlastnosti nestačí. Při prvním použití se stáhne jazykový model a projde se celý model stavby, což může trvat minuty. Vrací prvky s podobností (score).',
       parameters: {
         type: 'object',
         properties: {
           query: { type: 'string', description: 'Otázka nebo popis hledané entity' },
           modelId: { type: 'string', description: 'Volitelně omez na 1 model' },
-          level: { type: 'string', enum: ['entity', 'storey', 'model'], description: 'Volitelně filtruj level chunků' },
           k: { type: 'integer', description: 'Top-k výsledků (default 10)' },
         },
         required: ['query'],
@@ -237,8 +236,7 @@ export const TOOL_DEFINITIONS = [
       parameters: {
         type: 'object',
         properties: {
-          method: { type: 'string', enum: ['bbox', 'mesh'], description: 'Metoda: rychlé bbox vs přesné mesh-BVH.' },
-          clearanceMm: { type: 'number', description: 'Tolerance pro clearance (mm).' },
+          clearanceMm: { type: 'number', description: 'Hlásit i mezery menší než tato hodnota (mm); bez ní jen skutečné průniky.' },
         },
       },
     },

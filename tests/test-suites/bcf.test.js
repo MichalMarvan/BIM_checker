@@ -90,30 +90,31 @@ describe('BCF 2.1', () => {
         expect(bcf.cameraToIfc({ getModels: () => [] }, { position: [0, 0, 0], target: [0, 0, 1], up: [0, 1, 0] })).toBe(null);
     });
 
-    it('panel exports a stable GUID and import updates the same topic', async () => {
+    it('panel takes over issues of the previous version and import updates the same topic', async () => {
         const key = 'bim_checker_issues_v1';
         const before = localStorage.getItem(key);
-        const createUrl = URL.createObjectURL;
-        const host = document.createElement('div');
+        const store = await import('../../assets/js/3d/issues.js');
+        const { readBcf, writeBcf } = await import('../../assets/js/3d/bcf-file.js');
+        const { default: IssuesPanel } = await import('../../assets/js/3d/panels/issues-panel.js');
+        const clean = async () => {
+            for (const { guid } of await store.issuesAll()) await store.issueDelete(guid);
+        };
         try {
+            await clean();
             localStorage.setItem(key, JSON.stringify([{ title: 'T', status: 'Open', priority: 'Low', created: issue.created, comments: [] }]));
-            const { default: IssuesPanel } = await import('../../assets/js/3d/panels/issues-panel.js');
-            const panel = new IssuesPanel({ engine, host, titleEl: document.createElement('div') });
-            panel.mount();
-            let file;
-            URL.createObjectURL = blob => {
-                file = blob;
-                return 'data:,';
-            };
-            await panel._exportBcf();
-            const { guid } = JSON.parse(localStorage.getItem(key))[0];
+            const panel = new IssuesPanel({ engine: { ...engine, clearPins() {} }, host: document.createElement('div'), titleEl: document.createElement('div') });
+            await panel.mount();
+            const [{ guid }] = await store.issuesAll();
             expect(/^[0-9a-f-]{36}$/.test(guid)).toBe(true);
-            await panel._importBcf(file);
-            const list = JSON.parse(localStorage.getItem(key));
-            expect(list.length).toBe(1);
-            expect(list[0].guid).toBe(guid);
+            expect(localStorage.getItem(key)).toBe(null);
+            await store.issuePut({ ...(await store.issuesAll())[0], pin: [1, 2, 3], models: ['a.ifc'] });
+            const file = await writeBcf((await store.issuesAll()).map(item => ({ ...item, title: 'Nový' })));
+            expect((await readBcf(file)).length).toBe(1);
+            await panel._import(file);
+            const list = await store.issuesAll();
+            expect(list.map(item => `${item.guid} ${item.title} ${item.pin}`).join()).toBe(`${guid} Nový 1,2,3`);
         } finally {
-            URL.createObjectURL = createUrl;
+            await clean();
             if (before === null) localStorage.removeItem(key);
             else localStorage.setItem(key, before);
         }

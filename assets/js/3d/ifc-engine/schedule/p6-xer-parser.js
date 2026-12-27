@@ -69,7 +69,7 @@ export function parseP6Xer(xerText, opts = {}) {
   const tables = parseXerTables(xerText);
   const taskTable = tables['TASK'];
   if (!taskTable || taskTable.rows.length === 0) {
-    throw new Error('XER neobsahuje TASK tabulku nebo je prázdná');
+    throw Object.assign(new Error('no TASK table in the XER file'), { empty: true });
   }
 
   // PROJECT table for name
@@ -103,13 +103,13 @@ export function parseP6Xer(xerText, opts = {}) {
       parentId: o.wbs_id || null,
       start, end,
       predecessors: [],     // would need TASKPRED table parse
-      entityLinks: [],
+      elements: [],
     });
     if (!projectStart || start < projectStart) projectStart = start;
     if (!projectEnd || end > projectEnd) projectEnd = end;
   }
 
-  if (tasks.length === 0) throw new Error('Žádné platné úkoly v XER');
+  if (tasks.length === 0) throw Object.assign(new Error('no usable tasks in the XER file'), { empty: true });
 
   return {
     id: generateScheduleId(),

@@ -9,8 +9,8 @@ import { fileURLToPath } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const output = resolve(root, 'assets/data/precache-manifest.js');
 const checkOnly = process.argv.includes('--check');
-const extensions = new Set(['.css', '.dtd', '.html', '.ico', '.js', '.json', '.mjs', '.png', '.svg', '.wasm', '.xml', '.xsd']);
-const roots = ['assets/css', 'assets/data', 'assets/icons', 'assets/js', 'pages'];
+const extensions = new Set(['.css', '.dtd', '.html', '.ico', '.js', '.json', '.mjs', '.png', '.svg', '.ttf', '.wasm', '.xml', '.xsd']);
+const roots = ['assets/css', 'assets/data', 'assets/fonts', 'assets/icons', 'assets/js', 'pages'];
 const rootFiles = ['favicon.ico', 'favicon.svg', 'index.html', 'manifest.json'];
 
 function walk(path, target) {

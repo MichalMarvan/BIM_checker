@@ -1,76 +1,49 @@
-// Phase 6.16 — 3D Tiles 1.1 tileset.json builder.
-//
-// Single-tile tileset structure (root tile points to model.glb):
-//   {
-//     "asset": { "version": "1.1", "tilesetVersion": "1.0.0" },
-//     "geometricError": 500,
-//     "root": {
-//       "boundingVolume": { "box": [...12 numbers...] },
-//       "geometricError": 500,
-//       "refine": "REPLACE",
-//       "transform": [...16 numbers column-major...],
-//       "content": { "uri": "model.glb" }
-//     }
-//   }
-//
-// Bounding volume "box" format (12 numbers, OBB):
-//   [cx, cy, cz, hx_x, hx_y, hx_z, hy_x, hy_y, hy_z, hz_x, hz_y, hz_z]
-//   - cx,cy,cz: center
-//   - hx,hy,hz: half-extents along x/y/z axes (in tile-local frame)
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Michal Marvan
+// tileset.json of 3D Tiles 1.1 with one tile. The model has Y up (glTF), the frame of the tile has Z up.
 
 import { buildEcefRootTransform, geometricError } from './ecef-transform.js';
 
+const zUp = ([x, y, z]) => [x, -z, y];
+
 /**
- * Build a single-tile 3D Tiles 1.1 tileset.json structure.
- *
  * @param {{
- *   modelLatLonHeight: { lat, lon, h },
- *   bboxLocal: { min: [x,y,z], max: [x,y,z] },  // model bbox in local frame (m)
- *   contentUri?: string,                         // default 'model.glb'
- *   tilesetVersion?: string,
- * }} opts
- * @returns {object} tileset.json data (caller can JSON.stringify)
+ *   position: { lat: number, lon: number, h: number, rotation?: number },  // degrees, metres above the ellipsoid;
+ *                                                      // rotation = direction of the X axis from east, counterclockwise
+ *   base: [number, number, number],                    // the point of the model (Y up) that lies at `position`
+ *   box: { min: number[], max: number[] },             // box of the model (Y up)
+ *   contentUri?: string,
+ * }} options
+ * @returns {object} content of tileset.json
  */
-export function buildTileset(opts) {
-  const { modelLatLonHeight, bboxLocal } = opts;
-  if (!modelLatLonHeight || !bboxLocal) {
-    throw new Error('buildTileset: modelLatLonHeight + bboxLocal required');
-  }
-  const transform = buildEcefRootTransform(
-    modelLatLonHeight.lat,
-    modelLatLonHeight.lon,
-    modelLatLonHeight.h ?? 0,
-  );
+export function buildTileset({ position, base, box, contentUri = 'model.glb' }) {
+    const toEarth = buildEcefRootTransform(position.lat, position.lon, position.h || 0);
+    const angle = (position.rotation || 0) * Math.PI / 180;
+    const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
+    const [bx, by, bz] = zUp(base);
+    const local = [
+        [cos, sin, 0],
+        [-sin, cos, 0],
+        [0, 0, 1],
+        [-(cos * bx - sin * by), -(sin * bx + cos * by), -bz]
+    ];
+    const transform = local.flatMap((column, i) => {
+        const w = i === 3 ? 1 : 0;
+        return [0, 1, 2].map(row => column[0] * toEarth[row] + column[1] * toEarth[4 + row] + column[2] * toEarth[8 + row] + w * toEarth[12 + row]).concat(w);
+    });
 
-  // Bounding box: center + half-extents along each axis
-  const cx = (bboxLocal.min[0] + bboxLocal.max[0]) / 2;
-  const cy = (bboxLocal.min[1] + bboxLocal.max[1]) / 2;
-  const cz = (bboxLocal.min[2] + bboxLocal.max[2]) / 2;
-  const hx = (bboxLocal.max[0] - bboxLocal.min[0]) / 2;
-  const hy = (bboxLocal.max[1] - bboxLocal.min[1]) / 2;
-  const hz = (bboxLocal.max[2] - bboxLocal.min[2]) / 2;
-  const diagonal = Math.sqrt(
-    (bboxLocal.max[0] - bboxLocal.min[0]) ** 2 +
-    (bboxLocal.max[1] - bboxLocal.min[1]) ** 2 +
-    (bboxLocal.max[2] - bboxLocal.min[2]) ** 2,
-  );
-  const ge = geometricError(diagonal);
-
-  return {
-    asset: {
-      version: '1.1',
-      tilesetVersion: opts.tilesetVersion || '1.0.0',
-      generator: 'bim-ai-viewer',
-    },
-    geometricError: ge,
-    root: {
-      boundingVolume: {
-        box: [cx, cy, cz, hx, 0, 0, 0, hy, 0, 0, 0, hz],
-      },
-      geometricError: ge,
-      refine: 'REPLACE',
-      transform,
-      content: { uri: opts.contentUri || 'model.glb' },
-    },
-  };
+    const center = zUp(box.min.map((value, i) => (value + box.max[i]) / 2));
+    const half = [0, 2, 1].map(i => (box.max[i] - box.min[i]) / 2);
+    const error = geometricError(2 * Math.hypot(...half));
+    return {
+        asset: { version: '1.1', generator: 'BIM Checker' },
+        geometricError: error,
+        root: {
+            boundingVolume: { box: [...center, half[0], 0, 0, 0, half[1], 0, 0, 0, half[2]] },
+            geometricError: error,
+            refine: 'REPLACE',
+            transform,
+            content: { uri: contentUri }
+        }
+    };
 }

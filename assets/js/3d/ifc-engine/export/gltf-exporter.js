@@ -1,16 +1,6 @@
-// Phase 6.16 — GLB export from viewer scene.
-//
-// Wraps the vendored THREE.GLTFExporter (resolved through the page import map) to
-// produce a GLB binary blob from one or more model groups.
-//
-// IMPORTANT — coordinate frame: model groups in the viewer have
-// `rotation.x = -π/2` so that IFC alignment frame (E, N, Z with Z-up)
-// becomes Three.js world frame (X, Y, Z with Y-up). When we export those
-// groups, the GLB content is therefore in Three's Y-up frame. 3D Tiles
-// consumers (Cesium etc.) automatically apply Y→Z rotation to glTF content
-// before placing it in the tileset's Z-up local frame, so the model lands
-// back in its alignment frame at the tile root — exactly where the ECEF
-// transform expects it.
+// GLB of whole models for 3D Tiles. The scene has Y up like glTF; viewers of 3D Tiles turn it to Z up.
+
+import * as THREE from 'three';
 
 let _GLTFExporterClass = null;
 async function _loadExporter() {
@@ -23,7 +13,7 @@ async function _loadExporter() {
 }
 
 /**
- * Export an array of THREE.Object3D (typically model groups) as a single
+ * Export an array of THREE.Object3D (from exportableMesh()) as a single
  * GLB binary.
  *
  * @param {THREE.Object3D[]} objects
@@ -59,49 +49,26 @@ export async function exportObjectsToGlb(objects, opts = {}) {
 }
 
 /**
- * Compute world-space bounding box of a list of objects (post-transform).
- * Returns {min:[x,y,z], max:[x,y,z]} in Three.js Y-up world frame.
- * Used as the tile bounding volume.
+ * Plain copy of a mesh of the viewer: no edges, selection colours or attributes of its shaders.
+ * @param {THREE.Mesh} mesh
+ * @param {Float32Array} [colors] - original colours when the mesh is recoloured now
  */
-export function computeWorldBbox(objects) {
-    let minX = Infinity, minY = Infinity, minZ = Infinity;
-    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-    let any = false;
-    for (const obj of objects) {
-        obj.updateMatrixWorld(true);
-        obj.traverse(child => {
-            if (!child.isMesh || !child.geometry) {
-                return;
-            }
-            const geo = child.geometry;
-            if (!geo.boundingBox) {
-                geo.computeBoundingBox();
-            }
-            const bb = geo.boundingBox.clone();
-            bb.applyMatrix4(child.matrixWorld);
-            if (bb.min.x < minX) {
-                minX = bb.min.x;
-            }
-            if (bb.min.y < minY) {
-                minY = bb.min.y;
-            }
-            if (bb.min.z < minZ) {
-                minZ = bb.min.z;
-            }
-            if (bb.max.x > maxX) {
-                maxX = bb.max.x;
-            }
-            if (bb.max.y > maxY) {
-                maxY = bb.max.y;
-            }
-            if (bb.max.z > maxZ) {
-                maxZ = bb.max.z;
-            }
-            any = true;
-        });
+export function exportableMesh(mesh, colors) {
+    mesh.updateWorldMatrix(true, false);
+    const geometry = new THREE.BufferGeometry();
+    for (const name of ['position', 'normal']) {
+        if (mesh.geometry.getAttribute(name)) {
+            geometry.setAttribute(name, mesh.geometry.getAttribute(name));
+        }
     }
-    if (!any) {
-        return { min: [0, 0, 0], max: [0, 0, 0] };
+    const color = mesh.geometry.getAttribute('color');
+    if (color) {
+        geometry.setAttribute('color', colors ? new THREE.BufferAttribute(colors, color.itemSize) : color);
     }
-    return { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] };
+    geometry.setIndex(mesh.geometry.index);
+    const own = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+    const material = new THREE.MeshStandardMaterial({ color: color ? 0xffffff : own.color, vertexColors: Boolean(color), side: THREE.DoubleSide, metalness: 0, roughness: 0.8 });
+    const copy = new THREE.Mesh(geometry, material);
+    copy.applyMatrix4(mesh.matrixWorld);
+    return copy;
 }

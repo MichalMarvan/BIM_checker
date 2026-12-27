@@ -42,7 +42,7 @@ export function parseMsProjectXml(xmlText, opts = {}) {
   }
 
   const taskNodes = [...doc.getElementsByTagName('Task')];
-  if (taskNodes.length === 0) throw new Error('MS Project XML neobsahuje žádné <Task> elementy');
+  if (taskNodes.length === 0) throw Object.assign(new Error('no tasks in the MS Project file'), { empty: true });
 
   // Map outlineNumber → uid for parent inference
   const byOutline = new Map();
@@ -85,14 +85,14 @@ export function parseMsProjectXml(xmlText, opts = {}) {
       start,
       end,
       predecessors,
-      entityLinks: [],
+      elements: [],
     });
 
     if (!projectStart || start < projectStart) projectStart = start;
     if (!projectEnd || end > projectEnd) projectEnd = end;
   }
 
-  if (tasks.length === 0) throw new Error('Žádné platné úkoly v MS Project XML');
+  if (tasks.length === 0) throw Object.assign(new Error('no usable tasks in the MS Project file'), { empty: true });
 
   // Project name from <Name> at root if available
   const rootName = doc.querySelector('Project > Name')?.textContent?.trim();

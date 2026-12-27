@@ -266,6 +266,22 @@ export async function buildMergedModel(accepted, computeItemMatrix, material, ma
   return { mesh, table, elementInfo, elementsByType, edgePositions, edgesTable };
 }
 
+const rowIndexes = new WeakMap();
+
+/** Rows of one element in a range table; the table is indexed on the first use. */
+export function rowsOfElement(table, expressId) {
+  let index = rowIndexes.get(table);
+  if (!index) {
+    index = new Map();
+    for (const row of table) {
+      if (!index.has(row.expressId)) index.set(row.expressId, []);
+      index.get(row.expressId).push(row);
+    }
+    rowIndexes.set(table, index);
+  }
+  return index.get(expressId) || [];
+}
+
 /** Binary search the range table by raycast faceIndex. */
 export function resolveMergedFace(table, faceIndex) {
   if (!Array.isArray(table) || !Number.isInteger(faceIndex)) return null;
@@ -294,7 +310,7 @@ export function extractElementGeometry(mesh, table, expressId) {
   const idx = mesh.geometry.index;
   if (!pos || !idx) return null;
 
-  const rows = table.filter(r => r.expressId === expressId);
+  const rows = rowsOfElement(table, expressId);
   if (rows.length === 0) return null;
 
   let vertTotal = 0;

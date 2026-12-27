@@ -2,6 +2,8 @@
 // Phase 0: parser-only. No 3D rendering, no events, no selection.
 // Add: events + viewer in Phase 1.
 
+import { foldText } from './fold-text.js';
+import { groupByValue } from './viewer/value-groups.js';
 import { EntityIndex } from './parser/entity-index.js';
 import { buildLayerIndex } from './parser/presentation-layers.js';
 import { ViewerCore } from './viewer/viewer-core.js';
@@ -15,16 +17,17 @@ import { extractSpatialHierarchy, collectAllElementIds } from './properties/spat
 import { extractIfcQuantities } from './properties/quantities.js';
 import { extractCoords } from './coords/geo-coords.js';
 import { computeOffsets, mapToLocalShift, MAP_SHIFT_MAX_RESIDUAL_M } from './coords/federation.js';
-import { reprojectPoint, parseEpsgCode, toLatLon } from './coords/crs-reproject.js';
+import { parseEpsgCode, reprojectPoint, toLatLon } from './coords/crs-reproject.js';
 import { findIfcAlignments as _findIfcAlignments, parseIfcAlignment } from './alignment/ifc-alignment-parser.js';
 import { computeDiff as _computeDiff } from './diff/diff-engine.js';
-import { indexModel, searchChunks, dropModelCache } from './rag/rag-index.js';
-import { embed as _embed, onLoadProgress as _onRagLoadProgress } from './rag/rag-embedder.js';
+import { closest, describeElements, indexElements } from './rag/rag-index.js';
+import { embedTexts, MODEL_NAME as MEANING_MODEL } from './rag/rag-embedder.js';
+import { mapPosition } from './coords/map-position.js';
 import { parseScheduleCsv } from './schedule/csv-parser.js';
 import { parseMsProjectXml } from './schedule/msproject-xml-parser.js';
 import { parseP6Xer } from './schedule/p6-xer-parser.js';
 import { findIfcWorkSchedules as _findIfcWorkSchedules, parseIfcWorkSchedule } from './schedule/ifc-workschedule-parser.js';
-import { computeEntityStatusMap, resolveRuleLinks, STATUS_COLORS } from './schedule/timeline-engine.js';
+import { COMPLETED, NOT_STARTED, resolveElements, statusOfElements } from './schedule/timeline-engine.js';
 import { parseLandXmlSurfaces } from './terrain/landxml-surface-parser.js';
 import { parseGeoTiff } from './terrain/geotiff-parser.js';
 import { findTerrainEntities, extractTerrainFromIfc } from './terrain/ifc-geographic-element-parser.js';
@@ -75,10 +78,7 @@ export class IfcEngine {
     this._federationMode = 'auto';
     this._manualOffsets = new Map();      // modelId → [x,y,z]
     // Phase 6.9.2 — real-world coords (apply MapConversion)
-    this._realWorldEnabled = false;
-    this._falseOrigin = null;             // [E, N, H] in IFC frame
     // Phase 6.10 — base CRS for cross-CRS federation
-    this._baseCRS = null;                 // 'EPSG:5514' etc; null = no reprojection
   }
 
   /**
@@ -168,6 +168,7 @@ export class IfcEngine {
         lengthScale,
       };
       this._models.set(modelId, { meta, index });
+      this._availablePropsCache?.clear();
       if (this._viewer) {
         // options.profile → opt-in geometry-build timing (viewer-core
         // summarizeGeometryProfile); stored on the viewer model record only.
@@ -203,13 +204,14 @@ export class IfcEngine {
    * @param {{
    *   modelId?: string,
    *   type?: string,
-   *   text?: string,                 // fulltext over Name + GUID + IFC type (case-insensitive)
+   *   text?: string,                 // fulltext over Name + GUID + IFC type (ignores case and accents)
    *   psetFilters?: Array<{
    *     pset?: string,               // optional Pset name filter (e.g. 'Pset_WallCommon'); undefined = any
    *     property: string,            // property name (case-insensitive)
    *     op: 'eq'|'ne'|'contains'|'gt'|'lt'|'gte'|'lte'|'exists'|'notExists',
    *     value?: string|number|boolean
    *   }>,
+   *   drawn?: boolean,               // only elements that have a shape in the scene
    *   limit?: number,                // hard cap on results (default 5000)
    * }} query
    * @returns {Array<{ modelId, expressId, ifcType, name, guid, matchedField? }>}
@@ -220,7 +222,7 @@ export class IfcEngine {
       ? [this._models.get(query.modelId)].filter(Boolean)
       : [...this._models.values()];
 
-    const text = (query.text || '').trim().toLowerCase();
+    const text = foldText(query.text);
     const psetFilters = Array.isArray(query.psetFilters) ? query.psetFilters : [];
     const limit = Number.isFinite(query.limit) ? query.limit : 5000;
 
@@ -236,15 +238,16 @@ export class IfcEngine {
       }
 
       for (const e of candidates) {
+        if (query.drawn && !this._viewer?.hasElement(meta.modelId, e.expressId)) continue;
         const name = extractEntityName(e.params) || '';
         const guid = extractEntityGuid(e.params) || '';
         const ifcType = e.type;
 
         let matchedField;
         if (text) {
-          if (name.toLowerCase().includes(text)) matchedField = 'name';
-          else if (guid.toLowerCase().includes(text)) matchedField = 'guid';
-          else if (ifcType.toLowerCase().includes(text)) matchedField = 'type';
+          if (foldText(name).includes(text)) matchedField = 'name';
+          else if (foldText(guid).includes(text)) matchedField = 'guid';
+          else if (foldText(ifcType).includes(text)) matchedField = 'type';
           else continue;
         }
 
@@ -318,8 +321,7 @@ export class IfcEngine {
         if (k.startsWith(`${modelId}|`)) this._qtyCache.delete(k);
       }
     }
-    // Phase 6.13: drop RAG in-memory chunks; IDB cache stays for next time
-    if (this._ragChunks) this._ragChunks.delete(modelId);
+    this._meaning?.delete(modelId);
     this._coordsCache.delete(modelId);
     this._manualOffsets.delete(modelId);
     if (this._relatedDataCache) this._relatedDataCache.delete(modelId);
@@ -437,16 +439,15 @@ export class IfcEngine {
   setDisplayMode(mode) { if (this._viewer) this._viewer.setDisplayMode(mode); }
   getDisplayMode() { return this._viewer ? this._viewer.getDisplayMode() : 'solid'; }
 
-  // Phase 6.4.1: pins (3D markup)
-  addPin(spec) { return this._viewer ? this._viewer.addPin(spec) : null; }
-  updatePin(id, opts) { if (this._viewer) this._viewer.updatePin(id, opts); }
-  removePin(id) { if (this._viewer) this._viewer.removePin(id); }
-  clearPins() { if (this._viewer) this._viewer.clearPins(); }
-  getPins() { return this._viewer ? this._viewer.getPins() : []; }
+  // Pins of issues: { id, point: [x,y,z], color, label }
+  addPin(pin) { this._viewer?.addPin(pin); }
+  clearPins() { this._viewer?.clearPins(); }
+  pinAt(clientX, clientY) { return this._viewer?.pinAt(clientX, clientY) ?? null; }
 
-  // Phase 6.5.1: walk mode (FPS first-person navigation)
-  startWalk(opts) { if (this._viewer) this._viewer.startWalk(opts); }
-  stopWalk() { if (this._viewer) this._viewer.stopWalk(); }
+  // Walking through the model, see viewer/walk-mode.js
+  startWalk(point, opts) { this._viewer?.startWalk(point, opts); }
+  walkPress(direction, down) { this._viewer?.walkPress(direction, down); }
+  stopWalk() { this._viewer?.stopWalk(); }
   isWalking() { return this._viewer ? this._viewer.isWalking() : false; }
 
   // Phase 6.5.2: screenshots
@@ -454,7 +455,11 @@ export class IfcEngine {
   takeViewportScreenshot(opts) { return this._viewer ? this._viewer.takeViewportScreenshot(opts) : null; }
 
   // Phase 6.7: clash detection
-  detectClashes(opts) { return this._viewer ? this._viewer.detectClashes(opts) : Promise.resolve({ clashes: [], stats: {} }); }
+  async detectClashes(opts) {
+    const { clashes, stats } = await this._computing(() => this._viewer.detectClashes(opts));
+    const named = part => ({ ...part, name: this.getEntityMeta(part.modelId, part.expressId)?.name || '' });
+    return { clashes: clashes.map(clash => ({ ...clash, a: named(clash.a), b: named(clash.b) })), stats };
+  }
 
   // Phase 6.8.1: section curves (geometric, for DXF export)
   computeSectionCurves(planeIdOrSpec) {
@@ -575,86 +580,81 @@ export class IfcEngine {
   }
 
   /**
-   * Phase 6.12.1 — Compare two loaded models entity-by-entity.
-   * Returns { added, removed, modified, moved, unchanged_count, stats }.
-   * Each entity ref includes modelId so the UI can highlight in scene.
+   * Differences between two loaded versions of a model, see diff/diff-engine.js.
+   * Every element also has its modelId.
    */
-  computeDiff(modelV1Id, modelV2Id, opts = {}) {
-    const v1 = this._models.get(modelV1Id);
-    const v2 = this._models.get(modelV2Id);
-    if (!v1 || !v2) {
-      return { added: [], removed: [], modified: [], moved: [], unchanged_count: 0, stats: { error: 'model not found' } };
-    }
-    const diff = _computeDiff(v1.index, v2.index, opts);
-    // Decorate refs with modelId so UI/highlight knows which scene group to color
-    const decorate = (entries, modelId, prop = null) => entries.forEach(e => {
-      if (prop) {
-        if (e[prop]) e[prop].modelId = modelId;
-      } else {
-        e.modelId = modelId;
-      }
+  computeDiff(olderId, newerId) {
+    const [older, newer] = [this._models.get(olderId), this._models.get(newerId)];
+    const { added, removed, changed, same } = _computeDiff(older.index, newer.index, {
+      boxesV1: this.elementBoxes(olderId), boxesV2: this.elementBoxes(newerId),
     });
-    decorate(diff.removed, modelV1Id);
-    decorate(diff.added, modelV2Id);
-    diff.modified.forEach(e => { e.v1.modelId = modelV1Id; e.v2.modelId = modelV2Id; });
-    diff.moved.forEach(e => { e.v1.modelId = modelV1Id; e.v2.modelId = modelV2Id; });
-    return diff;
+    const of = modelId => element => ({ ...element, modelId });
+    return {
+      added: added.map(of(newerId)),
+      removed: removed.map(of(olderId)),
+      same: same.map(of(newerId)),
+      changed: changed.map(({ v1, v2, changes }) => ({ v1: of(olderId)(v1), v2: of(newerId)(v2), changes })),
+    };
   }
 
-  // -------------------- RAG (Phase 6.13.1) --------------------
+  /** @returns {Map<number, {min, max}>} boxes of the drawn elements in the scene, by expressId */
+  elementBoxes(modelId) { return this._viewer?.elementBoxes(modelId) || new Map(); }
 
   /**
-   * Build (or load from cache) the multi-level RAG index for a model.
-   * @param {string} modelId
-   * @param {(stage: string, n: number, total: number) => void} progressCb
-   * @returns {Promise<Array<Chunk>>}
+   * Long computation. Drawing in software takes most of the processor, so there it waits meanwhile.
+   * @param {() => Promise<*>} work
    */
-  async indexModelForRag(modelId, progressCb) {
-    const m = this._models.get(modelId);
-    if (!m) return [];
-    if (!this._ragChunks) this._ragChunks = new Map();  // modelId → chunks
-    const chunks = await indexModel(modelId, m, progressCb);
-    this._ragChunks.set(modelId, chunks);
-    return chunks;
+  async _computing(work) {
+    const pause = this._viewer?._softwareGL;
+    if (pause) this._viewer.pauseRendering();
+    try {
+      return await work();
+    } finally {
+      if (pause) this._viewer.resumeRendering();
+    }
   }
 
+  // -------------------- Search by meaning --------------------
+
   /**
-   * Semantic search over indexed chunks. Auto-indexes if not yet built.
+   * Drawn elements whose description is the closest in meaning to the query, in any language.
+   * The first call downloads the language model and goes through the whole building model.
    *
-   * @param {string} query — natural language question
-   * @param {{
-   *   modelId?: string,                    // limit to one model
-   *   level?: 'entity'|'storey'|'model',  // filter chunk level
-   *   k?: number,                          // top-k results (default 10)
-   *   autoIndex?: boolean,                 // build index if missing (default true)
-   * }} opts
-   * @returns {Promise<Array<{chunk, score}>>}
+   * @param {string} query
+   * @param {{ modelId?: string, k?: number, onProgress?: (progress: { stage: 'model'|'index', done: number, total: number }) => void }} [options]
+   * @returns {Promise<Array<{ chunk: { modelId, refExpressId, ifcType, name, text }, score: number }>>}
    */
-  async semanticSearch(query, opts = {}) {
-    if (!query || typeof query !== 'string') return [];
-    if (!this._ragChunks) this._ragChunks = new Map();
-    // Auto-index models that don't have chunks yet
-    const targetIds = opts.modelId ? [opts.modelId] : [...this._models.keys()];
-    if (opts.autoIndex !== false) {
-      for (const id of targetIds) {
-        if (!this._ragChunks.has(id)) {
-          await this.indexModelForRag(id);
-        }
-      }
-    }
-    // Aggregate chunks across requested models
-    let allChunks = [];
-    for (const id of targetIds) {
-      const c = this._ragChunks.get(id);
-      if (c) allChunks = allChunks.concat(c);
-    }
-    if (allChunks.length === 0) return [];
-    const queryVec = await _embed(query);
-    return searchChunks(queryVec, allChunks, { k: opts.k || 10, level: opts.level });
+  async semanticSearch(query, options) {
+    return query ? this._computing(() => this._searchByMeaning(query, options)) : [];
   }
 
-  /** Subscribe to RAG model load progress events. */
-  onRagLoadProgress(cb) { return _onRagLoadProgress(cb); }
+  async _searchByMeaning(query, { modelId, k = 10, onProgress } = {}) {
+    const [vector] = await embedTexts([query], onProgress);
+    this._meaning ||= new Map();
+    const modelIds = modelId ? [modelId] : [...this._models.keys()];
+    for (const id of modelIds) {
+      if (!this._meaning.has(id)) this._meaning.set(id, await this._indexMeaning(id, onProgress));
+    }
+    return closest(vector, modelIds.map(id => this._meaning.get(id)), k).map(({ item, score }) => ({
+      chunk: { modelId: item.modelId, refExpressId: item.expressId, ifcType: item.ifcType, name: item.name, text: item.text },
+      score,
+    }));
+  }
+
+  _indexMeaning(modelId, onProgress) {
+    const { index } = this._models.get(modelId);
+    const storeys = this.storeyNames();
+    const elements = this.search({ modelId, drawn: true, limit: Number.MAX_SAFE_INTEGER }).map(({ expressId, ifcType, name }) => ({
+      modelId, expressId, ifcType, name,
+      storey: storeys.get(`${modelId}|${expressId}`),
+      properties: (extractPropertiesFor(index, expressId)?.propertySets || [])
+        .flatMap(set => set.properties.map(property => [property.name, String(property.value ?? '')])),
+    }));
+    const texts = describeElements(elements);
+    const items = elements.map(({ modelId: id, expressId, ifcType, name }, i) => ({ modelId: id, expressId, ifcType, name, text: texts[i] }));
+    const content = this.getModelContentHash(modelId);
+    return indexElements({ key: content && `${content}|${MEANING_MODEL}`, items, embed: embedTexts, onProgress });
+  }
 
   // -------------------- Basemap (Phase 6.15) --------------------
 
@@ -700,7 +700,7 @@ export class IfcEngine {
     }
     const ll = await toLatLon([mc.eastings, mc.northings], modelCrs);
     if (!ll) { console.warn('showBasemap: reprojection failed'); return; }
-    const fo = this._falseOrigin || [mc.eastings, mc.northings, mc.orthogonalHeight];
+    const fo = [mc.eastings, mc.northings, mc.orthogonalHeight];
     // Phase 6.15.2: if a terrain is loaded and projection is desired,
     // pass terrainData (already in alignment frame) so basemap projects tiles
     // onto TIN via clipping.
@@ -768,9 +768,7 @@ export class IfcEngine {
    */
   setTerrain(terrainData, opts = {}) {
     if (!this._viewer || !terrainData) return;
-    const useFo = opts.useFalseOrigin !== false;
-    const fo = useFo ? (this._falseOrigin || [0, 0, 0]) : [0, 0, 0];
-    this._viewer.showTerrain(terrainData, { ...opts, falseOrigin: fo });
+    this._viewer.showTerrain(terrainData, { ...opts, falseOrigin: [0, 0, 0] });
   }
 
   setTerrainOpacity(opacity) { if (this._viewer) this._viewer.setTerrainOpacity(opacity); }
@@ -784,87 +782,76 @@ export class IfcEngine {
   // -------------------- 3D Tiles export (Phase 6.16) --------------------
 
   /**
-   * Export loaded models as a 3D Tiles 1.1 bundle (tileset.json + model.glb)
-   * placed at the model's georef location in WGS84 ECEF.
-   *
-   * Requires at least one model with IfcMapConversion + recognizable
-   * IfcProjectedCRS so we can compute the lat/lon center for the ECEF root
-   * transform.
-   *
-   * @param {{
-   *   modelIds?: string[],         // default: all loaded models
-   *   centerLatLon?: {lat, lon, h}, // override georef center
-   *   tilesetVersion?: string,
-   * }} opts
-   * @returns {Promise<{ zipBlob: Blob, tilesetJson: object, info: object }>}
+   * ZIP with 3D Tiles of whole models (tileset.json + model.glb).
+   * @param {{ modelIds: string[], position: { lat, lon, h, rotation } }} options - position of the middle of
+   *   the bottom of the models, see placementOf()
+   * @returns {Promise<{ zipBlob: Blob, tilesetJson: object }>}
    */
-  async exportThreeDTiles(opts = {}) {
-    if (!this._viewer) throw new Error('Viewer not initialized');
-    const modelIds = opts.modelIds && opts.modelIds.length
-      ? opts.modelIds
-      : [...this._models.keys()];
-    if (modelIds.length === 0) throw new Error('Žádný model k exportu');
-
-    // Determine georef center
-    let center = opts.centerLatLon;
-    if (!center) {
-      for (const id of modelIds) {
-        const c = this.getCoords(id);
-        if (c?.mapConversion && c?.projectedCRS?.name) {
-          const epsg = parseEpsgCode(c.projectedCRS.name);
-          if (epsg) {
-            const ll = await toLatLon([c.mapConversion.eastings, c.mapConversion.northings], epsg);
-            if (ll) {
-              center = { lat: ll.lat, lon: ll.lon, h: c.mapConversion.orthogonalHeight ?? 0 };
-              break;
-            }
-          }
-        }
-      }
-    }
-    if (!center) {
-      throw new Error('Žádný model nemá georef (IfcMapConversion + EPSG). Specifikuj centerLatLon ručně.');
-    }
-
-    // Collect viewer groups for those models
-    const groups = [];
-    for (const id of modelIds) {
+  async exportThreeDTiles({ modelIds, position }) {
+    const [{ exportObjectsToGlb, exportableMesh }, { buildTileset }, { buildTilesetZip }] = await Promise.all([
+      import('./export/gltf-exporter.js'), import('./export/tileset-builder.js'), import('./export/zip-builder.js'),
+    ]);
+    const meshes = modelIds.flatMap(id => {
       const m = this._viewer._models.get(id);
-      if (m?.group) groups.push(m.group);
-    }
-    if (groups.length === 0) throw new Error('Modely nejsou v scéně');
-
-    // Lazy-load helpers + build
-    const { exportObjectsToGlb, computeWorldBbox } = await import('./export/gltf-exporter.js');
-    const { buildTileset } = await import('./export/tileset-builder.js');
-    const { buildTilesetZip } = await import('./export/zip-builder.js');
-
-    const glb = await exportObjectsToGlb(groups, { binary: true });
-    const bboxLocal = computeWorldBbox(groups);
-    const tilesetJson = buildTileset({
-      modelLatLonHeight: center,
-      bboxLocal,
-      tilesetVersion: opts.tilesetVersion,
+      return m.meshes.map(mesh => exportableMesh(mesh, m._baseColors));
     });
-    const zipBlob = await buildTilesetZip({ tilesetJson, glb });
-
-    return {
-      zipBlob,
-      tilesetJson,
-      info: {
-        modelCount: modelIds.length,
-        glbSize: glb.byteLength,
-        zipSize: zipBlob.size,
-        center,
-        bbox: bboxLocal,
-      },
-    };
+    const glb = await exportObjectsToGlb(meshes, { binary: true });
+    const box = this._boxOf(modelIds);
+    const tilesetJson = buildTileset({ position, base: bottomCenter(box), box });
+    return { zipBlob: await buildTilesetZip({ tilesetJson, glb }), tilesetJson };
   }
 
-  /** Drop RAG cache for a model (e.g. on unload). */
-  async dropRagCache(modelId) {
-    if (this._ragChunks) this._ragChunks.delete(modelId);
-    await dropModelCache(modelId);
+  // -------------------- Position on the map --------------------
+
+  /**
+   * Coordinates of a point of the scene.
+   * @param {[number, number, number]} point
+   * @param {string[]} [modelIds] - models whose georeference may be used
+   * @returns {Promise<{ ifc: number[]|null, map?: number[], crs?: string|null, source?: 'map'|'shape', lat?: number, lon?: number }>}
+   */
+  async locate(point, modelIds = [...this._models.keys()]) {
+    let ifc = null;
+    for (const modelId of modelIds) {
+      const here = this.worldToIfcCoords(modelId, point);
+      ifc ||= here;
+      const position = here && mapPosition(here, this.getCoords(modelId) || {}, this._models.get(modelId).meta.lengthScale || 1);
+      if (position) return { ifc: here, ...position, ...(position.crs && await toLatLon(position.map, position.crs)) };
+    }
+    return { ifc };
+  }
+
+  /**
+   * Position of models on Earth: the middle of their bottom and the direction of the X axis. When
+   * the middle is far from most elements (some lie elsewhere by mistake), the place is with the most.
+   * @returns {Promise<{ source: 'map'|'shape'|'site'|null, map?, crs?, lat?, lon?, h?, rotation? }>}
+   */
+  async placementOf(modelIds) {
+    const boxes = modelIds.flatMap(id => [...this.elementBoxes(id).values()]);
+    if (!boxes.length) return { source: null };
+    const base = bottomCenter(this._boxOf(modelIds));
+    const most = [median(boxes.map(({ min, max }) => (min.x + max.x) / 2)), median(boxes.map(({ min }) => min.y)), median(boxes.map(({ min, max }) => (min.z + max.z) / 2))];
+    if (Math.hypot(base[0] - most[0], base[2] - most[2]) > FAR_AWAY_M) base.splice(0, 3, ...most);
+    const here = await this.locate(base, modelIds);
+    if (here.lat !== undefined) {
+      const east = await this.locate([base[0] + 100, base[1], base[2]], modelIds);
+      const rotation = Math.atan2(east.lat - here.lat, (east.lon - here.lon) * Math.cos(here.lat * Math.PI / 180)) * 180 / Math.PI;
+      return { ...here, h: here.map[2], rotation };
+    }
+    if (here.map) return here;
+    const site = modelIds.map(id => ({ ...this.getCoords(id), scale: this._models.get(id).meta.lengthScale || 1 })).find(({ refLat, refLon }) => refLat && refLon);
+    return site ? { source: 'site', lat: site.refLat, lon: site.refLon, h: (site.refElevation || 0) * site.scale, rotation: 0 } : { source: null };
+  }
+
+  /** @returns {{ min: number[], max: number[] }} box of models in the scene */
+  _boxOf(modelIds) {
+    const box = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
+    for (const id of modelIds) {
+      for (const { min, max } of this.elementBoxes(id).values()) {
+        box.min = [min.x, min.y, min.z].map((value, i) => Math.min(value, box.min[i]));
+        box.max = [max.x, max.y, max.z].map((value, i) => Math.max(value, box.max[i]));
+      }
+    }
+    return box;
   }
 
   // -------------------- 4D timeline (Phase 6.14.1) --------------------
@@ -903,91 +890,48 @@ export class IfcEngine {
   }
 
   /**
-   * Phase 6.14.3 — AI auto-suggest entity links for a task using RAG semantic
-   * search. Searches by task name (and optional description). Returns top-k
-   * matches; caller decides whether to auto-apply.
-   *
-   * @param {Task} task
-   * @param {{ k?: number, modelId?: string }} opts
-   * @returns {Promise<Array<{modelId, expressId, score, ifcType, name}>>}
+   * Shows the model as it is on a day of the schedule: what is not started is hidden, what is being
+   * built is yellow, elements without a task fade.
+   * @param {object} schedule - see schedule/timeline-engine.js
+   * @param {string} day - YYYY-MM-DD
+   * @returns {Array<object[]>} elements of every task
    */
-  async aiSuggestTaskLinks(task, opts = {}) {
-    if (!task?.name) return [];
-    const k = opts.k || 5;
-    const results = await this.semanticSearch(task.name, {
-      modelId: opts.modelId,
-      level: 'entity',
-      k,
-    });
-    return results
-      .filter(r => r.chunk.refExpressId !== null && r.chunk.refExpressId !== undefined)
-      .map(r => ({
-        modelId: r.chunk.modelId,
-        expressId: r.chunk.refExpressId,
-        score: r.score,
-        ifcType: r.chunk.ifcType,
-        name: r.chunk.name,
-      }));
+  setActiveSchedule(schedule, day) {
+    this._timeline = { schedule, day, elements: resolveElements(this, schedule) };
+    this._showProgress();
+    return this._timeline.elements;
   }
 
-  /**
-   * Set the active schedule + apply status colors at given date.
-   * @param {Schedule} schedule
-   * @param {string} dateStr — YYYY-MM-DD
-   */
-  setActiveSchedule(schedule, dateStr) {
-    this._activeSchedule = schedule;
-    this._timelineDate = dateStr;
-    this._applyTimelineColors();
-  }
-
-  setTimelineDate(dateStr) {
-    this._timelineDate = dateStr;
-    this._applyTimelineColors();
+  setTimelineDate(day) {
+    if (!this._timeline) return;
+    this._timeline.day = day;
+    this._showProgress();
   }
 
   getTimelineState() {
-    return {
-      schedule: this._activeSchedule || null,
-      date: this._timelineDate || null,
-    };
-  }
-
-  /** Compute status of a single entity at current timeline date. */
-  getEntityTimelineStatus(modelId, expressId) {
-    if (!this._activeSchedule || !this._timelineDate) return null;
-    const map = computeEntityStatusMap(this._activeSchedule, this._timelineDate);
-    return map.get(`${modelId}|${expressId}`) || 'not-started';
-  }
-
-  /**
-   * Resolve rule-based links on a task (e.g. "all IfcWall on storey 2") into
-   * concrete entityLinks via engine.search. Caller persists the updated task.
-   */
-  resolveTaskRuleLinks(task) {
-    return resolveRuleLinks(task, this);
+    return { schedule: this._timeline?.schedule || null, date: this._timeline?.day || null };
   }
 
   clearTimeline() {
-    this._activeSchedule = null;
-    this._timelineDate = null;
-    if (this._viewer) this._viewer.clearHighlights();
+    this._timeline = null;
+    this.clearHighlights();
+    this.showAll();
   }
 
-  _applyTimelineColors() {
-    if (!this._viewer || !this._activeSchedule || !this._timelineDate) return;
-    const map = computeEntityStatusMap(this._activeSchedule, this._timelineDate);
-    if (map.size === 0) return;
-    const items = [];
-    for (const [key, status] of map) {
-      const [modelId, expressIdStr] = key.split('|');
-      const expressId = parseInt(expressIdStr, 10);
-      if (!Number.isFinite(expressId)) continue;
-      items.push({ modelId, expressId, color: STATUS_COLORS[status] });
-    }
-    this._viewer.clearHighlights();
-    this._viewer.highlight(items);
+  _showProgress() {
+    const { schedule, day, elements } = this._timeline;
+    const states = statusOfElements(schedule, elements, day);
+    this.clearHighlights();
+    this.showAll();
+    if (!states.size) return;
+    const withStatus = [...states.values()];
+    this.setEntityOpacity(this.search({ drawn: true, limit: Number.MAX_SAFE_INTEGER })
+      .filter(item => !states.has(`${item.modelId}|${item.expressId}`)), WITHOUT_TASK_ALPHA);
+    this.hideEntities(withStatus.filter(({ status }) => status === NOT_STARTED).map(({ item }) => item));
+    this.highlight(withStatus.filter(({ status }) => status !== NOT_STARTED && status !== COMPLETED)
+      .map(({ item }) => ({ ...item, color: IN_PROGRESS_COLOR })));
   }
+
   setAlignmentVisible(id, visible) {
     if (this._viewer) this._viewer.setAlignmentVisible(id, visible);
   }
@@ -1022,76 +966,38 @@ export class IfcEngine {
   pickInBox(x1, y1, x2, y2) { return this._viewer ? this._viewer.pickInBox(x1, y1, x2, y2) : []; }
 
   /**
-   * Phase 6.2.2 — Color all entities by a property value. Colors come from
-   * a fixed categorical palette. Empty/missing values get gray.
+   * Colours all drawn elements by their value.
    *
-   * @param {{ pset?: string, property: string, modelId?: string }} opts
-   * @returns {{
-   *   valueToColor: Record<string, number>,   // hex per unique value
-   *   valueToCount: Record<string, number>,   // entity count per value
-   *   matchedTotal: number,
-   *   unmatchedTotal: number,
-   * }}
+   * @param {{ by?: 'type'|'storey'|'model', pset?: string, property?: string }} choice
+   * @returns {ReturnType<typeof groupByValue>} groups with their colour and elements
    */
-  colorByProperty(opts) {
-    if (!opts?.property) throw new Error('colorByProperty: property is required');
-    if (!this._viewer) return { valueToColor: {}, valueToCount: {}, matchedTotal: 0, unmatchedTotal: 0 };
-
-    const psetFilter = opts.pset ? String(opts.pset).toLowerCase() : null;
-    const propLower = String(opts.property).toLowerCase();
-    const targetModels = opts.modelId
-      ? [this._models.get(opts.modelId)].filter(Boolean)
-      : [...this._models.values()];
-
-    // Walk entities, extract value
-    const itemsByValue = new Map();
-    let unmatchedTotal = 0;
-    for (const { meta } of targetModels) {
-      const hits = this.search({ modelId: meta.modelId });
-      for (const h of hits) {
-        const props = this.getProperties(meta.modelId, h.expressId);
-        if (!props) { unmatchedTotal++; continue; }
-        const value = _findPropertyValue(props, psetFilter, propLower);
-        const key = value === null || value === undefined ? '' : String(value);
-        let arr = itemsByValue.get(key);
-        if (!arr) { arr = []; itemsByValue.set(key, arr); }
-        arr.push({ modelId: meta.modelId, expressId: h.expressId });
-      }
-    }
-
-    // Sort values for stable palette assignment (numeric values numerically, else alpha)
-    const allValues = [...itemsByValue.keys()];
-    const numericKeys = allValues.filter(k => k !== '' && !Number.isNaN(Number(k)));
-    const stringKeys = allValues.filter(k => k !== '' && Number.isNaN(Number(k)));
-    numericKeys.sort((a, b) => Number(a) - Number(b));
-    stringKeys.sort();
-    const orderedKeys = [...stringKeys, ...numericKeys];
-    if (allValues.includes('')) orderedKeys.push('');  // empty bucket last
-
-    const valueToColor = {};
-    const valueToCount = {};
-    const items = [];
-    let matchedTotal = 0;
-    for (let i = 0; i < orderedKeys.length; i++) {
-      const k = orderedKeys[i];
-      const color = k === '' ? UNKNOWN_COLOR : COLOR_PALETTE[i % COLOR_PALETTE.length];
-      valueToColor[k] = color;
-      const arr = itemsByValue.get(k);
-      valueToCount[k] = arr.length;
-      for (const it of arr) {
-        items.push({ ...it, color });
-        matchedTotal++;
-      }
-    }
-
-    this._viewer.clearHighlights();
-    this._viewer.highlight(items);
-    return { valueToColor, valueToCount, matchedTotal, unmatchedTotal };
+  colorBy({ by, pset, property }) {
+    const storeys = by === 'storey' ? this.storeyNames() : null;
+    const valueOf = {
+      type: item => item.ifcType,
+      storey: item => storeys.get(`${item.modelId}|${item.expressId}`),
+      model: item => this._models.get(item.modelId).meta.name,
+    }[by] || (item => this.getPropertyValue(item.modelId, item.expressId, pset, property));
+    const groups = groupByValue(this.search({ drawn: true, limit: Number.MAX_SAFE_INTEGER })
+      .map(item => ({ item, value: valueOf(item) })));
+    this.clearHighlights();
+    this.highlight(groups.flatMap(({ items, color }) => items.map(item => ({ ...item, color }))));
+    return groups;
   }
 
-  /** Restore original colors. Alias for clearHighlights for clarity. */
-  clearColorByProperty() {
-    if (this._viewer) this._viewer.clearHighlights();
+  /** 'modelId|expressId' of elements → name of the storey they are in. */
+  storeyNames() {
+    const names = new Map();
+    for (const modelId of this._models.keys()) {
+      const walk = (node, storey) => {
+        const name = node.type === 'IFCBUILDINGSTOREY' ? node.name || `#${node.expressId}` : storey;
+        for (const { expressId } of node.elements) names.set(`${modelId}|${expressId}`, name);
+        for (const child of node.children) walk(child, name);
+      };
+      const tree = this.getSpatialHierarchy(modelId);
+      if (tree) walk(tree, null);
+    }
+    return names;
   }
 
   /**
@@ -1101,9 +1007,9 @@ export class IfcEngine {
    * @param {string} [modelId] — optional model scope
    * @returns {Array<{ pset, property, sampleValue, count }>}
    */
-  getAvailableProperties(modelId) {
+  getAvailableProperties(modelId, { drawn = false } = {}) {
     if (!this._availablePropsCache) this._availablePropsCache = new Map();
-    const cacheKey = modelId || '__all__';
+    const cacheKey = `${modelId || '__all__'}|${drawn}`;
     if (this._availablePropsCache.has(cacheKey)) return this._availablePropsCache.get(cacheKey);
 
     const targetModels = modelId
@@ -1113,7 +1019,7 @@ export class IfcEngine {
     // path "Pset|Property" → { pset, property, sampleValue, count }
     const paths = new Map();
     for (const { meta } of targetModels) {
-      const hits = this.search({ modelId: meta.modelId });
+      const hits = this.search({ modelId: meta.modelId, drawn });
       for (const h of hits) {
         const props = this.getProperties(meta.modelId, h.expressId);
         if (!props) continue;
@@ -1338,6 +1244,7 @@ export class IfcEngine {
   }
 
   // Visibility / opacity (entity context bar)
+  showEntities(items) { this._viewer?.showEntities(items); }
   hideEntities(items) { if (this._viewer) this._viewer.hideEntities(items); }
   isolateEntities(items) { if (this._viewer) this._viewer.isolateEntities(items); }
   showAll() { if (this._viewer) this._viewer.showAll(); }
@@ -1458,6 +1365,7 @@ export class IfcEngine {
     const modelId = generateModelId();
     const meta = { ...payload.meta, modelId, name: options.name || payload.meta.name };
     this._models.set(modelId, { meta, index });
+    this._availablePropsCache?.clear();
     const rec = this._models.get(modelId);
     rec.layerIndex = new Map(payload.layerIndex || []);
     if (payload.coords) this._coordsCache.set(modelId, payload.coords);
@@ -1584,11 +1492,6 @@ export class IfcEngine {
   /** Internal: compute + apply federation offsets per current mode. */
   _recomputeFederation() {
     if (!this._viewer) return;
-    // If real-world coords mode is on, re-apply georef transforms instead
-    if (this._realWorldEnabled) {
-      this._applyRealWorldCoords();
-      return;
-    }
     // Federation offsets feed group.position which lives in scene metres
     // (after group.scale = lengthScale is applied to children). Pick a centre
     // for each model in scene metres:
@@ -1645,156 +1548,6 @@ export class IfcEngine {
       // offset is already in scene metres; group.position lives in metres too.
       this._viewer.applyFederationOffset(modelId, offset);
     }
-  }
-
-  /**
-   * Phase 6.9.2 — Toggle real-world coords mode.
-   *
-   * When enabled, each model with IfcMapConversion is positioned via that
-   * transform (with optional false origin subtraction for WebGL precision).
-   * Models without MapConversion stay at origin.
-   *
-   * When disabled, federation offsets per current mode are reapplied.
-   *
-   * @param {boolean} enabled
-   * @param {{ falseOrigin?: 'auto' | [number,number,number] | null }} [opts]
-   */
-  setRealWorldCoords(enabled, opts = {}) {
-    this._realWorldEnabled = !!enabled;
-    if (enabled) {
-      let fo;
-      if (Array.isArray(opts.falseOrigin)) fo = opts.falseOrigin;
-      else if (opts.falseOrigin === null) fo = null;
-      else fo = this._computeAutoFalseOrigin();  // default: auto
-      this._falseOrigin = fo;
-      this._applyRealWorldCoords();
-    } else {
-      this._falseOrigin = null;
-      // Reset all groups + recompute regular federation
-      for (const modelId of this._models.keys()) {
-        if (this._viewer) this._viewer.resetGroupTransform(modelId);
-      }
-      this._recomputeFederation();
-    }
-    if (this._viewer) this._viewer.fitAll();
-  }
-
-  /** @returns {{enabled: boolean, falseOrigin: [number,number,number]|null}} */
-  getRealWorldCoords() {
-    return { enabled: !!this._realWorldEnabled, falseOrigin: this._falseOrigin };
-  }
-
-  _applyRealWorldCoords() {
-    if (!this._viewer) return;
-    for (const modelId of this._models.keys()) {
-      const c = this.getCoords(modelId);
-      if (c?.mapConversion) {
-        this._viewer.applyGeorefTransform(modelId, c.mapConversion, this._falseOrigin);
-      } else {
-        // Models without MapConversion stay at default transform (origin)
-        this._viewer.resetGroupTransform(modelId);
-      }
-    }
-  }
-
-  /**
-   * Phase 6.10 — Re-apply with cross-CRS reprojection. For each model:
-   *   - if model's CRS == baseCRS: identity (use mapConversion as-is)
-   *   - if different CRS: reproject (eastings, northings) to base CRS
-   *   - apply resulting effective MapConversion + false origin
-   *
-   * Async because reprojection may need to fetch CRS def from epsg.io
-   * on first use of an unknown EPSG code.
-   */
-  async _applyRealWorldCoordsCrossCRS() {
-    if (!this._viewer || !this._baseCRS) {
-      this._applyRealWorldCoords();
-      return;
-    }
-    for (const modelId of this._models.keys()) {
-      const c = this.getCoords(modelId);
-      if (!c?.mapConversion) {
-        this._viewer.resetGroupTransform(modelId);
-        continue;
-      }
-      const modelCRS = parseEpsgCode(c.projectedCRS?.name);
-      let effectiveMc = c.mapConversion;
-      if (modelCRS && modelCRS !== this._baseCRS) {
-        // Reproject the MapConversion translation to base CRS
-        const reprojected = await reprojectPoint(
-          [c.mapConversion.eastings, c.mapConversion.northings, c.mapConversion.orthogonalHeight],
-          modelCRS,
-          this._baseCRS,
-        );
-        if (reprojected) {
-          effectiveMc = {
-            ...c.mapConversion,
-            eastings: reprojected[0],
-            northings: reprojected[1],
-            orthogonalHeight: reprojected[2],
-          };
-        }
-      }
-      this._viewer.applyGeorefTransform(modelId, effectiveMc, this._falseOrigin);
-    }
-  }
-
-  /**
-   * Set the base CRS for federation. When real-world coords mode is on,
-   * each model's MapConversion offsets are reprojected to this CRS before
-   * placement. Setting null disables reprojection (each model uses its
-   * own CRS literally).
-   * @param {string|null} epsg — 'EPSG:5514' etc. or null
-   */
-  async setBaseCRS(epsg) {
-    this._baseCRS = epsg ? parseEpsgCode(epsg) : null;
-    if (this._realWorldEnabled) {
-      await this._applyRealWorldCoordsCrossCRS();
-    }
-  }
-
-  getBaseCRS() {
-    return this._baseCRS;
-  }
-
-  /** Auto-detect base CRS from first model's IfcProjectedCRS.Name. */
-  detectBaseCRS() {
-    for (const modelId of this._models.keys()) {
-      const c = this.getCoords(modelId);
-      const code = parseEpsgCode(c?.projectedCRS?.name);
-      if (code) return code;
-    }
-    return null;
-  }
-
-  /**
-   * Reproject any [E, N, H] in a source CRS to the base CRS (or arbitrary
-   * target CRS if specified). Convenience for app/AI tools.
-   */
-  async reprojectPoint(point, fromCRS, toCRS) {
-    return reprojectPoint(point, fromCRS, toCRS || this._baseCRS);
-  }
-
-  /**
-   * Convert point in given CRS to WGS84 lat/lon.
-   * @param {[E,N,H?]} point
-   * @param {string} fromCRS
-   * @returns {Promise<{lat, lon}|null>}
-   */
-  async pointToLatLon(point, fromCRS) {
-    return toLatLon(point, fromCRS);
-  }
-
-  /** Returns first MapConversion's E/N/H as auto false-origin, or [0,0,0]. */
-  _computeAutoFalseOrigin() {
-    for (const modelId of this._models.keys()) {
-      const c = this.getCoords(modelId);
-      if (c?.mapConversion) {
-        const mc = c.mapConversion;
-        return [mc.eastings || 0, mc.northings || 0, mc.orthogonalHeight || 0];
-      }
-    }
-    return [0, 0, 0];
   }
 
   /** Raycast at client coords; returns [x,y,z] or null. No-op without canvas. */
@@ -1952,22 +1705,12 @@ export class IfcEngine {
 // Phase 6.2.2 — categorical color palette for color-by-property.
 // 15 distinct hues, picked for visual separation and reasonable contrast on
 // the dark scene background. Empty values fall back to UNKNOWN_COLOR (gray).
-const COLOR_PALETTE = [
-  0xef4444, 0x3b82f6, 0x10b981, 0xf59e0b, 0x8b5cf6,
-  0xec4899, 0x06b6d4, 0x84cc16, 0xf97316, 0x6366f1,
-  0xa855f7, 0x14b8a6, 0xeab308, 0x22c55e, 0xd946ef,
-];
-const UNKNOWN_COLOR = 0x6b7280;
+const bottomCenter = ({ min, max }) => [(min[0] + max[0]) / 2, min[1], (min[2] + max[2]) / 2];
+const median = values => values.sort((a, b) => a - b)[Math.floor(values.length / 2)];
 
-function _findPropertyValue(props, psetFilter, propLower) {
-  for (const pset of props.propertySets) {
-    if (psetFilter && pset.name.toLowerCase() !== psetFilter) continue;
-    for (const p of pset.properties) {
-      if (p.name.toLowerCase() === propLower) return p.value;
-    }
-  }
-  return null;
-}
+const IN_PROGRESS_COLOR = 0xfacc15;
+const WITHOUT_TASK_ALPHA = 0.15;
+const FAR_AWAY_M = 10000;
 
 function _matchPsetFilter(props, filter) {
   const propName = String(filter.property || '').toLowerCase();
@@ -1988,7 +1731,7 @@ function _matchOp(actual, op, expected) {
   if (actual === null || actual === undefined) return false;
   if (op === 'eq') return String(actual) === String(expected);
   if (op === 'ne') return String(actual) !== String(expected);
-  if (op === 'contains') return String(actual).toLowerCase().includes(String(expected).toLowerCase());
+  if (op === 'contains') return foldText(actual).includes(foldText(expected));
   const a = Number(actual), b = Number(expected);
   if (!Number.isFinite(a) || !Number.isFinite(b)) return false;
   if (op === 'gt') return a > b;

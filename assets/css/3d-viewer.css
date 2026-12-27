@@ -197,6 +197,33 @@ body[data-page="viewer3d"] {
 .v3d-tool.is-disabled { opacity: 0.5; cursor: not-allowed; }
 .v3d-tool svg { width: 14px; height: 14px; }
 
+.v3d-tool--wide { width: auto; padding: 0 10px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.v3d-tool-menu {
+    position: fixed;
+    z-index: 40;
+    min-width: 210px;
+    max-height: calc(100vh - 16px);
+    overflow-y: auto;
+    padding: 4px;
+    background: var(--bg-secondary, #ffffff);
+    border: 1px solid var(--border-primary);
+    border-radius: var(--radius-md, 0.5rem);
+    box-shadow: 0 8px 28px rgba(15, 23, 42, 0.18);
+}
+.v3d-tool-menu[hidden] { display: none; }
+.v3d-tool-menu hr { border: none; border-top: 1px solid var(--border-primary); margin: 4px 0; }
+.v3d-tool--menu {
+    width: 100%;
+    height: auto;
+    justify-content: flex-start;
+    gap: 9px;
+    padding: 8px 10px;
+    border-right: none;
+    border-radius: 6px;
+    font-size: 13px;
+    color: var(--text-primary);
+}
+
 /* ===== Floating status (bottom-left) ===== */
 .v3d-status {
     position: absolute;
@@ -1202,24 +1229,91 @@ body[data-page="viewer3d"] {
 .v3d-panel__progress { height: 4px; border-radius: 2px; background: var(--border-primary); overflow: hidden; margin: 8px 0; }
 .v3d-panel__progress span { display: block; height: 100%; background: var(--primary-color); transition: width 0.2s; }
 
-/* Shared tree rows (spatial panel) */
-.v3d-tree-node {
-    display: flex;
+.v3d-panel__grow { flex: 1; min-width: 0; }
+
+/* Clickable row of a panel: element, legend group, display mode */
+.v3d-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    column-gap: 8px;
     align-items: center;
-    gap: 5px;
-    padding: 3px 6px;
+    width: 100%;
+    padding: 6px 8px;
+    border: 1px solid transparent;
     border-radius: 6px;
-    font-size: 11.5px;
+    background: transparent;
+    color: var(--text-primary);
+    font: inherit;
+    text-align: left;
     cursor: pointer;
-    user-select: none;
-    line-height: 1.5;
 }
-.v3d-tree-node:hover { background: rgba(102,126,234,0.08); }
-.v3d-tree-node.is-active { background: rgba(250,204,21,0.15); }
-.v3d-tree-node__arrow { width: 10px; flex-shrink: 0; font-size: 9px; color: var(--text-tertiary); }
-.v3d-tree-node__type { font-weight: 700; color: var(--text-secondary); }
-.v3d-tree-node__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.v3d-tree-node__count { margin-left: auto; font-size: 10px; color: var(--text-tertiary); flex-shrink: 0; }
+.v3d-row:hover:not(:disabled) { background: rgba(102, 126, 234, 0.08); }
+.v3d-row:focus-visible, .v3d-tree-node button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; }
+.v3d-row:disabled { cursor: default; opacity: 0.55; }
+.v3d-row.is-active { background: rgba(102, 126, 234, 0.12); border-color: rgba(102, 126, 234, 0.4); }
+.v3d-row__title { grid-column: 2; font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v3d-row__sub { grid-column: 2; font-size: 11px; color: var(--text-secondary); }
+.v3d-row__count { grid-column: 3; grid-row: 1; font-size: 11px; color: var(--text-secondary); }
+.v3d-swatch { width: 14px; height: 14px; border-radius: 4px; border: 1px solid rgba(0, 0, 0, 0.15); }
+
+.v3d-picture { display: block; width: 100%; margin-bottom: 10px; border: 1px solid var(--border-primary); border-radius: 8px; }
+.v3d-comment { padding: 6px 0; border-top: 1px solid var(--border-primary); font-size: 12px; }
+.v3d-comment p { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* A wide panel for the table; the bar of the selected element moves aside for any panel */
+body { --v3d-panel-width: 360px; }
+body:has(.v3d-panel--wide) { --v3d-panel-width: clamp(360px, 48vw, 680px); }
+.v3d-panel-host { width: min(var(--v3d-panel-width), calc(100vw - 16px)); }
+@media (min-width: 900px) {
+    body:has(.v3d-panel-host:not([hidden])) .v3d-entity-bar {
+        left: calc(50% - var(--v3d-panel-width) / 2 - 4px);
+        max-width: calc(100vw - var(--v3d-panel-width) - 40px);
+        flex-wrap: wrap;
+    }
+}
+.v3d-table { overflow: auto; max-height: calc(100vh - 250px); border: 1px solid var(--border-primary); border-radius: 8px; }
+.v3d-table table { border-collapse: collapse; width: 100%; font-size: 12px; }
+.v3d-table th, .v3d-table td { padding: 5px 8px; border-bottom: 1px solid var(--border-primary); text-align: left; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v3d-table th, .v3d-table tfoot td { position: sticky; background: var(--bg-primary); font-weight: 600; z-index: 1; }
+.v3d-table th { top: 0; }
+.v3d-table tfoot td { bottom: 0; border-bottom: none; }
+.v3d-table th button { border: none; background: none; padding: 0 2px; font: inherit; color: var(--text-primary); cursor: pointer; }
+.v3d-table tbody tr { cursor: pointer; }
+.v3d-table tbody tr:hover { background: rgba(102, 126, 234, 0.08); }
+.v3d-table tbody tr.is-active { background: rgba(249, 115, 22, 0.16); }
+.v3d-changes { overflow-wrap: anywhere; }
+.v3d-changes s { opacity: 0.7; }
+.v3d-panel__item.is-active { border-color: var(--primary-color); }
+.v3d-pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 12px; touch-action: none; }
+.v3d-range { width: 100%; margin: 10px 0 6px; accent-color: var(--primary-color); }
+.v3d-task { padding: 4px 6px 8px; margin-bottom: 4px; border-left: 4px solid var(--border-primary); }
+.v3d-task.is-active { border-left-color: #facc15; }
+.v3d-task.is-done { border-left-color: #16a34a; }
+
+/* Model tree */
+.v3d-tree-node { display: flex; align-items: center; border-radius: 6px; }
+.v3d-tree-node:hover { background: rgba(102, 126, 234, 0.08); }
+.v3d-tree-node.is-off { opacity: 0.5; }
+.v3d-tree-node > button { flex-shrink: 0; }
+.v3d-tree-node__arrow { width: 20px; height: 24px; padding: 0; border: none; background: transparent; color: var(--text-secondary); font-size: 10px; cursor: pointer; }
+.v3d-tree-node > .v3d-tree-node__main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    padding: 4px 2px;
+    border: none;
+    background: transparent;
+    color: var(--text-primary);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+.v3d-tree-node__name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v3d-tree-node__type { font-size: 10px; color: var(--text-secondary); }
+.v3d-tree-node__count { margin-left: auto; font-size: 11px; color: var(--text-secondary); }
+
 .v3d-pill {
     padding: 3px 8px;
     border-radius: 999px;

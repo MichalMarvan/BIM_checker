@@ -110,7 +110,6 @@ export function createExecutor(engine) {
             try {
                 const results = await engine.semanticSearch(args.query, {
                     modelId: args.modelId,
-                    level: args.level,
                     k: args.k || 10,
                 });
                 return {
@@ -119,7 +118,6 @@ export function createExecutor(engine) {
                         count: results.length,
                         results: results.map(r => ({
                             modelId: r.chunk.modelId,
-                            level: r.chunk.level,
                             expressId: r.chunk.refExpressId,
                             ifcType: r.chunk.ifcType,
                             name: r.chunk.name,
@@ -267,14 +265,7 @@ export function createExecutor(engine) {
         },
 
         detect_clashes: async (args) => {
-            const result = await engine.detectClashes({
-                method: args.method || 'bbox',
-                pairing: 'all',
-                clashTypes: ['hard'],
-                clearanceMm: args.clearanceMm || 50,
-                duplicateToleranceMm: 10,
-                modelUnitsToMm: 1000,
-            });
+            const result = await engine.detectClashes({ clearanceMm: args.clearanceMm || 0 });
             return { ok: true, data: { count: result.clashes?.length || 0, stats: result.stats, clashes: result.clashes?.slice(0, 100) } };
         },
 

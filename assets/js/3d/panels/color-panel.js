@@ -1,154 +1,90 @@
-// Color by property — auto palette + legend.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Michal Marvan
+//
+// Colours elements by type, storey or any property. The legend selects the elements of a group.
+
+import { tr } from '../i18n.js';
+import { emptyState, escapeHtml, groupBy, message, nextFrame, pick, swatch } from './panel-kit.js';
+
+// The colours stay in the scene after the panel is closed, so the next opening shows the legend again.
+let applied = null;
 
 export default class ColorPanel {
-  constructor({ engine, host, titleEl }) {
-    this.engine = engine;
-    this.host = host;
-    titleEl.textContent = 'Obarvit podle vlastnosti';
-    this._destroyed = false;
-  }
-
-  async mount() {
-    // Loading state — sběr vlastností prochází všechny entity a může trvat.
-    this.host.innerHTML = `
-      <div class="v3d-panel__empty">
-        <div class="v3d-panel__empty-icon">⏳</div>
-        <p>Načítám dostupné vlastnosti…</p>
-      </div>`;
-    await paintFrame();
-    if (this._destroyed) return;
-
-    let props = [];
-    try {
-      props = (await this.engine.getAvailableProperties?.()) || [];
-    } catch (e) {
-      console.warn('[color-panel] getAvailableProperties failed:', e);
-      this.host.innerHTML = `<div class="v3d-panel__msg v3d-panel__msg--err">Načtení vlastností selhalo: ${escapeHtml(e.message)}</div>`;
-      return;
-    }
-    if (this._destroyed) return;
-
-    if (props.length === 0) {
-      this.host.innerHTML = `
-        <div class="v3d-panel__empty">
-          <div class="v3d-panel__empty-icon">🎨</div>
-          <p>Žádné vlastnosti k dispozici.<br>Načtěte nejprve model s PSety.</p>
-        </div>`;
-      return;
+    constructor({ engine, host, titleEl }) {
+        this.engine = engine;
+        this.host = host;
+        titleEl.textContent = tr('viewer3d.tool.color');
     }
 
-    const grouped = new Map();
-    for (const p of props) {
-      const k = `${p.pset}.${p.property}`;
-      if (!grouped.has(k)) grouped.set(k, { pset: p.pset, property: p.property, count: p.count });
-    }
-    const opts = [...grouped.values()].slice(0, 200);
-
-    this.host.innerHTML = `
-      <div class="v3d-panel__section">
-        <h4>Vlastnost</h4>
-        <div class="v3d-panel__field">
-          <label>PSet / vlastnost (${opts.length})</label>
-          <select class="v3d-panel__select" data-role="prop">
-            <option value="">— vyberte —</option>
-            ${opts.map(o => `<option value="${escapeHtml(o.pset)}|${escapeHtml(o.property)}">${escapeHtml(o.pset)} / ${escapeHtml(o.property)} (${o.count})</option>`).join('')}
-          </select>
-        </div>
-        <div class="v3d-panel__field">
-          <button class="v3d-panel__btn v3d-panel__btn--primary v3d-panel__btn--block" data-role="apply">🎨 Obarvit model</button>
-        </div>
-        <button class="v3d-panel__btn v3d-panel__btn--sm" data-role="clear">↺ Obnovit barvy</button>
-        <p class="v3d-panel__hint">Každá unikátní hodnota dostane vlastní barvu z automatické palety.</p>
-      </div>
-      <div data-role="status"></div>
-      <div class="v3d-panel__section" data-role="legend"></div>
-    `;
-    this.host.querySelector('[data-role="apply"]').addEventListener('click', () => this._apply());
-    this.host.querySelector('[data-role="clear"]').addEventListener('click', () => {
-      this.engine.clearColorByProperty?.();
-      this.host.querySelector('[data-role="legend"]').innerHTML = '';
-      this._setStatus('Původní barvy obnoveny.', 'ok');
-    });
-  }
-
-  async _apply() {
-    const v = this.host.querySelector('[data-role="prop"]').value;
-    if (!v) {
-      this._setStatus('Nejprve vyberte vlastnost.', 'warn');
-      return;
-    }
-    const [pset, property] = v.split('|');
-    this._setStatus('⏳ Obarvuji entity…');
-    this.host.querySelector('[data-role="legend"]').innerHTML = '';
-    await paintFrame();
-    if (this._destroyed) return;
-
-    let result;
-    try {
-      result = this.engine.colorByProperty?.({ pset, property });
-    } catch (e) {
-      console.warn('[color-panel] colorByProperty failed:', e);
-      this._setStatus(`Obarvení selhalo: ${e.message}`, 'err');
-      return;
-    }
-    if (!result) {
-      this._setStatus('Obarvení není v tomto prostředí dostupné.', 'warn');
-      return;
+    async mount() {
+        this.host.innerHTML = emptyState('⏳', tr('viewer3d.common.loading'));
+        await nextFrame();
+        const models = this.engine.getModels();
+        if (!models.length) {
+            this.host.innerHTML = emptyState('🎨', tr('viewer3d.status.loadFirst'));
+            return;
+        }
+        const psets = groupBy(this.engine.getAvailableProperties(undefined, { drawn: true }), property => property.pset);
+        const option = (value, label) => `<option value="${escapeHtml(JSON.stringify(value))}">${escapeHtml(label)}</option>`;
+        this.host.innerHTML = `
+            <div class="v3d-panel__section">
+                <div class="v3d-panel__field">
+                    <label>${tr('viewer3d.color.by')}</label>
+                    <select class="v3d-panel__select" data-role="prop">
+                        <option value="">${tr('viewer3d.color.choose')}</option>
+                        ${option({ by: 'type' }, tr('viewer3d.color.type'))}
+                        ${option({ by: 'storey' }, tr('viewer3d.color.storey'))}
+                        ${models.length > 1 ? option({ by: 'model' }, tr('viewer3d.color.model')) : ''}
+                        ${[...psets].map(([pset, properties]) => `<optgroup label="${escapeHtml(pset)}">${properties.map(({ property }) => option({ pset, property }, property)).join('')}</optgroup>`).join('')}
+                    </select>
+                </div>
+                <button type="button" class="v3d-panel__btn v3d-panel__btn--sm" data-act="clear">↺ ${tr('viewer3d.color.restore')}</button>
+            </div>
+            <div data-role="legend"></div>`;
+        this.select = this.host.querySelector('[data-role="prop"]');
+        this.select.addEventListener('change', () => this._apply());
+        this.host.querySelector('[data-act="clear"]').addEventListener('click', () => {
+            this.engine.clearHighlights();
+            applied = null;
+            this.select.value = '';
+            this._legend([]);
+        });
+        this.host.querySelector('[data-role="legend"]').addEventListener('click', event => {
+            const row = event.target.closest('[data-group]');
+            if (row) {
+                pick(this.engine, this.groups[Number(row.dataset.group)].items);
+            }
+        });
+        if (applied?.engine === this.engine && this.engine.getHighlightedIds().length) {
+            this.select.value = applied.choice;
+            this._legend(applied.groups);
+        }
     }
 
-    const entries = Object.entries(result.valueToColor || {});
-    const matched = result.matchedTotal || 0;
-    const unmatched = result.unmatchedTotal || 0;
-    this._setStatus(
-      `Obarveno ${matched} ${plural(matched, 'entita', 'entity', 'entit')} v ${entries.length} ${plural(entries.length, 'hodnotě', 'hodnotách', 'hodnotách')}.`
-      + (unmatched ? ` Bez vlastností: ${unmatched}.` : ''),
-      'ok'
-    );
+    destroy() {}
 
-    const legend = this.host.querySelector('[data-role="legend"]');
-    if (entries.length === 0) {
-      legend.innerHTML = `
-        <div class="v3d-panel__empty">
-          <div class="v3d-panel__empty-icon">🪣</div>
-          <p>Žádná entita tuto vlastnost nemá.</p>
-        </div>`;
-      return;
+    _apply() {
+        if (!this.select.value) {
+            return;
+        }
+        const groups = this.engine.colorBy(JSON.parse(this.select.value));
+        applied = { engine: this.engine, choice: this.select.value, groups };
+        this._legend(groups);
     }
-    legend.innerHTML = `
-      <h4>Legenda <span class="v3d-panel__badge">${entries.length}</span></h4>
-      ${entries.map(([val, col]) => `
-        <div class="v3d-panel__kv">
-          <span><span class="v3d-panel__badge" style="background:${col};color:${col}">●</span> ${escapeHtml(val || '(bez hodnoty)')}</span>
-          <b>${result.valueToCount?.[val] ?? '?'}</b>
-        </div>
-      `).join('')}
-    `;
-  }
 
-  _setStatus(text, type) {
-    const el = this.host.querySelector('[data-role="status"]');
-    if (!el) return;
-    el.innerHTML = text
-      ? `<div class="v3d-panel__msg${type ? ` v3d-panel__msg--${type}` : ''}">${escapeHtml(text)}</div>`
-      : '';
-  }
-
-  destroy() {
-    this._destroyed = true;
-  }
-}
-
-/** Počká na vykreslení snímku, aby se stihl ukázat loading stav před synchronní prací. */
-function paintFrame() {
-  return new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
-}
-
-function plural(n, one, few, many) {
-  if (n === 1) return one;
-  if (n >= 2 && n <= 4) return few;
-  return many;
-}
-
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    _legend(groups) {
+        this.groups = groups;
+        const number = value => value.toLocaleString(document.documentElement.lang || undefined, { maximumFractionDigits: 2 });
+        const label = group => (group.empty ? tr('viewer3d.color.noValue') : group.label ?? `${number(group.from)} – ${number(group.to)}`);
+        const onlyEmpty = groups.length === 1 && groups[0].empty;
+        this.host.querySelector('[data-role="legend"]').innerHTML = !groups.length ? '' : `
+            ${onlyEmpty ? message('warn', tr('viewer3d.color.nobody')) : ''}
+            <p class="v3d-panel__hint">${tr('viewer3d.color.legendHint')}</p>
+            ${groups.map((group, i) => `
+                <button type="button" class="v3d-row" data-group="${i}"${group.items.length ? '' : ' disabled'}>
+                    ${swatch(group.color)}
+                    <span class="v3d-row__title">${escapeHtml(label(group))}</span>
+                    <span class="v3d-row__count">${group.items.length}</span>
+                </button>`).join('')}`;
+    }
 }

@@ -19,9 +19,9 @@ _knownDefs.set('EPSG:4326',
 _knownDefs.set('EPSG:3857',
     '+proj=merc +a=6378137 +b=6378137 +lat_ts=0 +lon_0=0 +x_0=0 +y_0=0 +k=1 +units=m +nadgrids=@null +wktext +no_defs +type=crs');
 _knownDefs.set('EPSG:5514',
-    '+proj=krovak +lat_0=49.5 +lon_0=24.8333333333333 +alpha=30.2881397527778 +k=0.9999 +x_0=0 +y_0=0 +ellps=bessel +towgs84=589,76,480,0,0,0,0 +units=m +no_defs +type=crs');
+    '+proj=krovak +lat_0=49.5 +lon_0=24.8333333333333 +alpha=30.2881397527778 +k=0.9999 +x_0=0 +y_0=0 +ellps=bessel +towgs84=570.8,85.7,462.8,4.998,1.587,5.261,3.56 +units=m +no_defs +type=crs');
 _knownDefs.set('EPSG:5513',
-    '+proj=krovak +lat_0=49.5 +lon_0=24.8333333333333 +alpha=30.2881397527778 +k=0.9999 +x_0=0 +y_0=0 +ellps=bessel +towgs84=589,76,480,0,0,0,0 +units=m +axis=swu +no_defs +type=crs');
+    '+proj=krovak +lat_0=49.5 +lon_0=24.8333333333333 +alpha=30.2881397527778 +k=0.9999 +x_0=0 +y_0=0 +ellps=bessel +towgs84=570.8,85.7,462.8,4.998,1.587,5.261,3.56 +units=m +axis=swu +no_defs +type=crs');
 // EPSG:32633 = WGS84 / UTM zone 33N (CZ + central Europe)
 _knownDefs.set('EPSG:32633',
     '+proj=utm +zone=33 +datum=WGS84 +units=m +no_defs +type=crs');
@@ -49,7 +49,7 @@ function normalizeEpsgCode(name) {
 
 /** Parse 'EPSG:5514' or 'epsg 5514' or 'S-JTSK / Krovak East North' to canonical 'EPSG:5514'. */
 export function parseEpsgCode(crsName) {
-    return normalizeEpsgCode(crsName);
+    return normalizeEpsgCode(crsName) || (/krovak|s-?jtsk/i.test(crsName || '') ? 'EPSG:5514' : null);
 }
 
 /** Returns true if we have a built-in or already-fetched def for this code. */

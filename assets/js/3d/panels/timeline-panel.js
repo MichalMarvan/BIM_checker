@@ -1,245 +1,267 @@
-// 4D Timeline — CSV/MS Project/P6/IfcWorkSchedule + date scrubber + play/pause animation.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Michal Marvan
+//
+// Construction progress: a slider over the days of a schedule. Not started elements are hidden,
+// elements being built are yellow, finished ones have their own colours.
+
+import '../../common/csv.js';
+import { tr } from '../i18n.js';
+import { getSchedule, listSchedules, saveSchedule } from '../ifc-engine/schedule/schedule-store.js';
+import { writeScheduleCsv } from '../ifc-engine/schedule/csv-parser.js';
+import { storeyRule } from '../ifc-engine/schedule/timeline-engine.js';
+import { download, emptyState, escapeHtml, guidsOf, message, pick } from './panel-kit.js';
+
+const DAY = 86400000;
+const TASK_DAYS = 14;
+const ROWS = 300;
+const PLAY_STEPS = 60;
+const PLAY_PAUSE = 250;
+const addDays = (day, count) => new Date(Date.parse(day) + count * DAY).toISOString().slice(0, 10);
+const daysBetween = (from, to) => Math.round((Date.parse(to) - Date.parse(from)) / DAY);
+const today = () => new Date().toLocaleDateString('sv');
+const shown = day => new Date(`${day}T12:00:00`).toLocaleDateString(document.documentElement.lang || undefined);
 
 export default class TimelinePanel {
-  constructor({ engine, host, titleEl }) {
-    this.engine = engine;
-    this.host = host;
-    this.titleEl = titleEl;
-    this._playTimer = null;
-    titleEl.textContent = 'Časová osa';
-  }
-
-  mount() { this._render(); }
-
-  _render() {
-    this._stop();
-    const state = this.engine.getTimelineState?.();
-    const wsList = this.engine.findIfcWorkSchedules?.() || [];
-    const range = this._scheduleRange(state?.schedule);
-    const hasSchedule = !!state?.schedule;
-    const taskCount = state?.schedule?.tasks?.length || 0;
-    const date = state?.date || (range ? range.min : new Date().toISOString().slice(0, 10));
-
-    this.titleEl.textContent = hasSchedule ? '4D časová osa' : 'Časová osa';
-
-    this.host.innerHTML = `
-      <div class="v3d-panel__section">
-        <h4>Import harmonogramu</h4>
-        <div class="v3d-panel__row">
-          <label class="v3d-panel__btn v3d-panel__btn--sm">⇡ CSV<input type="file" accept=".csv" hidden data-act="csv"></label>
-          <label class="v3d-panel__btn v3d-panel__btn--sm">⇡ MS Project<input type="file" accept=".xml" hidden data-act="msp"></label>
-          <label class="v3d-panel__btn v3d-panel__btn--sm">⇡ P6 XER<input type="file" accept=".xer" hidden data-act="xer"></label>
-        </div>
-        ${wsList.length ? `
-          <div class="v3d-panel__field">
-            <label>IfcWorkSchedule</label>
-            <div class="v3d-panel__row">
-              <select class="v3d-panel__select" data-role="ws">${wsList.map(w => `<option value="${w.modelId}|${w.expressId}">${escapeHtml(w.name)}</option>`).join('')}</select>
-              <button class="v3d-panel__btn v3d-panel__btn--sm" data-act="load-ws">Načíst</button>
-            </div>
-          </div>` : ''}
-      </div>
-      <div data-role="msg"></div>
-      ${hasSchedule ? `
-        <hr class="v3d-panel__divider">
-        <div class="v3d-panel__section">
-          <h4>Simulace výstavby</h4>
-          <div class="v3d-panel__kv"><span>Úkoly</span><b>${taskCount}</b></div>
-          ${range ? `<div class="v3d-panel__kv"><span>Rozsah</span><b>${range.min} – ${range.max}</b></div>` : ''}
-          <div class="v3d-panel__field">
-            <label>Datum simulace</label>
-            <input type="date" class="v3d-panel__input" data-role="date" value="${date}" ${range ? `min="${range.min}" max="${range.max}"` : ''}>
-          </div>
-          ${range ? `
-            <div class="v3d-panel__field">
-              <label data-role="slider-label">${date}</label>
-              <input type="range" class="v3d-panel__input" data-role="slider" min="0" max="${range.days}" value="${this._dayOffset(range.min, date)}" step="1">
-            </div>
-            <div class="v3d-panel__row">
-              <button class="v3d-panel__btn v3d-panel__btn--primary" data-role="play">▶ Přehrát</button>
-              <button class="v3d-panel__btn v3d-panel__btn--danger" data-act="clear">⏹ Vyčistit</button>
-            </div>` : `
-            <button class="v3d-panel__btn v3d-panel__btn--danger v3d-panel__btn--block" data-act="clear">⏹ Vyčistit</button>`}
-        </div>` : `
-        <div class="v3d-panel__empty">
-          <div class="v3d-panel__empty-icon">📅</div>
-          <p>Naimportujte harmonogram pro simulaci výstavby v čase.</p>
-        </div>`}
-    `;
-
-    this._range = range;
-    this.host.querySelector('[data-act="csv"]')?.addEventListener('change', (e) => this._load(e.target.files[0], 'csv'));
-    this.host.querySelector('[data-act="msp"]')?.addEventListener('change', (e) => this._load(e.target.files[0], 'msp'));
-    this.host.querySelector('[data-act="xer"]')?.addEventListener('change', (e) => this._load(e.target.files[0], 'xer'));
-
-    const dateEl = this.host.querySelector('[data-role="date"]');
-    if (dateEl) {
-      dateEl.addEventListener('change', () => this._setDate(dateEl.value));
+    constructor({ engine, host, titleEl }) {
+        this.engine = engine;
+        this.host = host;
+        titleEl.textContent = tr('viewer3d.tool.timeline');
     }
-    const slider = this.host.querySelector('[data-role="slider"]');
-    if (slider && range) {
-      slider.addEventListener('input', () => {
-        const d = this._addDays(range.min, parseInt(slider.value, 10));
-        this._setDate(d, { skipSlider: true });
-      });
-    }
-    const playBtn = this.host.querySelector('[data-role="play"]');
-    if (playBtn) {
-      playBtn.addEventListener('click', () => this._togglePlay());
-    }
-    const clearBtn = this.host.querySelector('[data-act="clear"]');
-    if (clearBtn) {
-      clearBtn.addEventListener('click', () => { this.engine.clearTimeline?.(); this._render(); });
-    }
-    const loadWs = this.host.querySelector('[data-act="load-ws"]');
-    if (loadWs) {
-      loadWs.addEventListener('click', () => {
-        const v = this.host.querySelector('[data-role="ws"]').value;
-        const [mid, eid] = v.split('|');
-        try {
-          const sched = this.engine.parseIfcWorkSchedule?.(mid, parseInt(eid, 10));
-          this.engine.setActiveSchedule?.(sched, new Date().toISOString().slice(0, 10));
-          this._render();
-        } catch (e) {
-          this._msg(e.message, 'err');
+
+    async mount() {
+        this.host.addEventListener('click', event => this._click(event));
+        this.host.addEventListener('change', event => this._change(event));
+        this.host.addEventListener('input', event => {
+            if (event.target.dataset.role === 'day') {
+                this._stop();
+                this._setDay(addDays(this.from, Number(event.target.value)));
+            }
+        });
+        if (!this.engine.getModels().length) {
+            this.host.innerHTML = emptyState('📅', tr('viewer3d.status.loadFirst'));
+            return;
         }
-      });
+        const active = this.engine.getTimelineState();
+        active.schedule ? this._use(active.schedule, active.date) : await this._offer();
     }
-  }
 
-  _setDate(dateStr, opts = {}) {
-    this.engine.setTimelineDate?.(dateStr);
-    const dateEl = this.host.querySelector('[data-role="date"]');
-    if (dateEl) {
-      dateEl.value = dateStr;
-    }
-    const label = this.host.querySelector('[data-role="slider-label"]');
-    if (label) {
-      label.textContent = dateStr;
-    }
-    if (!opts.skipSlider && this._range) {
-      const slider = this.host.querySelector('[data-role="slider"]');
-      if (slider) {
-        slider.value = String(this._dayOffset(this._range.min, dateStr));
-      }
-    }
-  }
-
-  _togglePlay() {
-    if (this._playTimer) {
-      this._stop();
-      return;
-    }
-    const range = this._range;
-    if (!range) {
-      return;
-    }
-    const playBtn = this.host.querySelector('[data-role="play"]');
-    if (playBtn) {
-      playBtn.textContent = '⏸ Pauza';
-    }
-    let offset = this._dayOffset(range.min, this.host.querySelector('[data-role="date"]')?.value || range.min);
-    if (offset >= range.days) {
-      offset = 0;
-    }
-    const step = Math.max(1, Math.round(range.days / 60)); // ~60 frames over full range
-    this._playTimer = setInterval(() => {
-      offset += step;
-      if (offset >= range.days) {
-        offset = range.days;
-        this._setDate(this._addDays(range.min, offset));
+    destroy() {
         this._stop();
-        return;
-      }
-      this._setDate(this._addDays(range.min, offset));
-    }, 200);
-  }
+    }
 
-  _stop() {
-    if (this._playTimer) {
-      clearInterval(this._playTimer);
-      this._playTimer = null;
+    /** Ways to get a schedule. */
+    async _offer(note = '') {
+        const saved = await listSchedules();
+        const inModel = this.engine.findIfcWorkSchedules();
+        this.host.innerHTML = `
+            ${note}
+            <p class="v3d-panel__hint">${tr('viewer3d.progress.intro')}</p>
+            ${inModel.map((item, i) => `<button type="button" class="v3d-panel__btn v3d-panel__btn--primary v3d-panel__btn--block v3d-panel__field" data-act="model" data-i="${i}">${escapeHtml(tr('viewer3d.progress.fromModel', { name: item.name }))}</button>`).join('')}
+            <button type="button" class="v3d-panel__btn v3d-panel__btn--block v3d-panel__field${inModel.length ? '' : ' v3d-panel__btn--primary'}" data-act="storeys">${tr('viewer3d.progress.byStorey')}</button>
+            <button type="button" class="v3d-panel__btn v3d-panel__btn--block" data-act="file">⇡ ${tr('viewer3d.progress.file')}</button>
+            <input type="file" data-role="file" accept=".csv,.xml,.xer" hidden>
+            <p class="v3d-panel__hint">${tr('viewer3d.progress.fileHint')}</p>
+            ${saved.length ? `<h4>${tr('viewer3d.progress.saved')}</h4>${saved.map(schedule => `
+                <button type="button" class="v3d-row" data-act="saved" data-id="${escapeHtml(schedule.id)}">
+                    <span class="v3d-row__title">${escapeHtml(schedule.name)}</span>
+                    <span class="v3d-row__sub">${tr('viewer3d.progress.tasks', { count: schedule.tasks.length })}</span>
+                </button>`).join('')}` : ''}`;
     }
-    const playBtn = this.host?.querySelector('[data-role="play"]');
-    if (playBtn) {
-      playBtn.textContent = '▶ Přehrát';
-    }
-  }
 
-  _scheduleRange(schedule) {
-    if (!schedule?.tasks?.length) {
-      return null;
+    /** One task per storey, from the lowest, two weeks each. */
+    _byStorey() {
+        const heights = new Map();
+        const names = this.engine.storeyNames();
+        for (const { modelId } of this.engine.getModels()) {
+            const boxes = this.engine.elementBoxes(modelId);
+            for (const [expressId, box] of boxes) {
+                const name = names.get(`${modelId}|${expressId}`);
+                if (name && !(heights.get(name) <= box.min.y)) {
+                    heights.set(name, box.min.y);
+                }
+            }
+        }
+        const start = today();
+        const tasks = [...heights].sort(([, a], [, b]) => a - b).map(([name], i) => ({
+            id: String(i + 1),
+            name,
+            start: addDays(start, i * TASK_DAYS),
+            end: addDays(start, (i + 1) * TASK_DAYS - 1),
+            elements: [storeyRule(name)]
+        }));
+        return tasks.length ? { id: `sched_${crypto.randomUUID()}`, name: tr('viewer3d.progress.storeyPlan', { name: this.engine.getModels()[0].name }), createdAt: Date.now(), tasks } : null;
     }
-    let min = null;
-    let max = null;
-    for (const t of schedule.tasks) {
-      if (t.start && (min === null || t.start < min)) {
-        min = t.start;
-      }
-      if (t.end && (max === null || t.end > max)) {
-        max = t.end;
-      }
-    }
-    if (schedule.projectStart && (min === null || schedule.projectStart < min)) {
-      min = schedule.projectStart;
-    }
-    if (schedule.projectEnd && (max === null || schedule.projectEnd > max)) {
-      max = schedule.projectEnd;
-    }
-    if (!min || !max || min > max) {
-      return null;
-    }
-    return { min, max, days: this._dayOffset(min, max) };
-  }
 
-  _dayOffset(from, to) {
-    const a = Date.parse(from);
-    const b = Date.parse(to);
-    if (Number.isNaN(a) || Number.isNaN(b)) {
-      return 0;
+    async _load(file) {
+        const text = await file.text();
+        const parse = { csv: 'parseScheduleCsv', xml: 'parseMsProjectXml', xer: 'parseP6Xer' }[file.name.split('.').pop().toLowerCase()];
+        try {
+            await this._start(this.engine[parse](text, { name: file.name }));
+        } catch (error) {
+            console.warn('[timeline]', error);
+            const reason = error.missing ? tr('viewer3d.progress.missing', { columns: error.missing.join(', ') })
+                : error.empty ? tr('viewer3d.progress.noRows') : error.message;
+            await this._offer(message('err', tr('viewer3d.common.importFailed', { error: reason })));
+        }
     }
-    return Math.max(0, Math.round((b - a) / 86400000));
-  }
 
-  _addDays(from, days) {
-    const d = new Date(Date.parse(from) + days * 86400000);
-    return d.toISOString().slice(0, 10);
-  }
-
-  async _load(file, fmt) {
-    if (!file) {
-      return;
+    async _start(schedule) {
+        if (!schedule) {
+            await this._offer(message('warn', tr('viewer3d.progress.nothing')));
+            return;
+        }
+        await saveSchedule(schedule);
+        this.engine.selectEntities([], 'replace');
+        const { from, to } = this._range(schedule);
+        const now = today();
+        this._use(schedule, now >= from && now <= to ? now : from);
     }
-    const text = await file.text();
-    try {
-      let sched;
-      if (fmt === 'csv') {
-        sched = this.engine.parseScheduleCsv?.(text);
-      } else if (fmt === 'msp') {
-        sched = this.engine.parseMsProjectXml?.(text);
-      } else if (fmt === 'xer') {
-        sched = this.engine.parseP6Xer?.(text);
-      }
-      if (!sched) {
-        throw new Error('Import není v tomto enginu podporován.');
-      }
-      this.engine.setActiveSchedule?.(sched, new Date().toISOString().slice(0, 10));
-      this._render();
-    } catch (e) {
-      this._msg('Import: ' + e.message, 'err');
+
+    _range({ tasks }) {
+        const starts = tasks.map(task => task.start).sort();
+        const ends = tasks.map(task => task.end).sort();
+        return { from: starts[0], to: addDays(ends.at(-1), 1) };
     }
-  }
 
-  _msg(text, kind) {
-    const box = this.host.querySelector('[data-role="msg"]');
-    if (box) {
-      box.innerHTML = `<div class="v3d-panel__msg v3d-panel__msg--${kind}">${escapeHtml(text)}</div>`;
+    /** Shows the schedule; also after a change of its tasks. */
+    _use(schedule, day) {
+        this.schedule = schedule;
+        Object.assign(this, this._range(schedule));
+        this.day = day < this.from ? this.from : day > this.to ? this.to : day;
+        this.elements = this.engine.setActiveSchedule(schedule, this.day);
+        const assigned = this.elements.some(items => items.length);
+        this.host.innerHTML = `
+            <div class="v3d-panel__section">
+                <b>${escapeHtml(schedule.name)}</b>
+                <input type="range" class="v3d-range" data-role="day" min="0" max="${daysBetween(this.from, this.to)}" aria-label="${tr('viewer3d.progress.day')}">
+                <div class="v3d-panel__row">
+                    <button type="button" class="v3d-panel__btn v3d-panel__btn--primary" data-act="play">▶ ${tr('viewer3d.progress.play')}</button>
+                    <b class="v3d-panel__grow" data-role="label"></b>
+                </div>
+                <p class="v3d-panel__hint">${tr('viewer3d.progress.legend')}</p>
+                ${assigned ? '' : message('warn', tr('viewer3d.progress.assignFirst'))}
+            </div>
+            <div data-role="tasks">
+                ${schedule.tasks.slice(0, ROWS).map((task, i) => `
+                    <div class="v3d-task" data-task="${i}">
+                        <button type="button" class="v3d-row" data-act="select"${this.elements[i].length ? '' : ' disabled'}>
+                            <span class="v3d-row__title" title="${escapeHtml(task.name)}">${escapeHtml(task.name)}</span>
+                            <span class="v3d-row__count">${this.elements[i].length}</span>
+                        </button>
+                        <div class="v3d-panel__row">
+                            <input type="date" class="v3d-panel__input" data-date="start" value="${escapeHtml(task.start)}" aria-label="${tr('viewer3d.progress.start')}">
+                            <input type="date" class="v3d-panel__input" data-date="end" value="${escapeHtml(task.end)}" aria-label="${tr('viewer3d.progress.end')}">
+                            <button type="button" class="v3d-panel__item-btn" data-act="assign" title="${tr('viewer3d.progress.assign')}" aria-label="${tr('viewer3d.progress.assign')}">＋</button>
+                            <button type="button" class="v3d-panel__item-btn" data-act="unassign" title="${tr('viewer3d.progress.unassign')}" aria-label="${tr('viewer3d.progress.unassign')}"${task.elements.length ? '' : ' disabled'}>−</button>
+                        </div>
+                    </div>`).join('')}
+            </div>
+            <div data-role="note"></div>
+            <hr class="v3d-panel__divider">
+            <div class="v3d-panel__row">
+                <button type="button" class="v3d-panel__btn v3d-panel__btn--sm" data-act="csv">⇣ CSV</button>
+                <button type="button" class="v3d-panel__btn v3d-panel__btn--sm" data-act="close">${tr('viewer3d.progress.close')}</button>
+            </div>`;
+        this._setDay(this.day);
     }
-  }
 
-  destroy() { this._stop(); }
-}
+    _setDay(day) {
+        this.day = day;
+        this.engine.setTimelineDate(day);
+        this.host.querySelector('[data-role="day"]').value = daysBetween(this.from, day);
+        this.host.querySelector('[data-role="label"]').textContent = shown(day);
+        this.host.querySelectorAll('[data-task]').forEach(row => {
+            const { start, end } = this.schedule.tasks[Number(row.dataset.task)];
+            row.classList.toggle('is-active', day >= start && day <= end);
+            row.classList.toggle('is-done', day > end);
+        });
+    }
 
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    _play() {
+        if (this.timer) {
+            this._stop();
+            return;
+        }
+        if (this.day >= this.to) {
+            this._setDay(this.from);
+        }
+        const step = Math.max(1, Math.round(daysBetween(this.from, this.to) / PLAY_STEPS));
+        this.host.querySelector('[data-act="play"]').textContent = `⏸ ${tr('viewer3d.progress.pause')}`;
+        this.timer = setInterval(() => {
+            const next = addDays(this.day, step);
+            this._setDay(next < this.to ? next : this.to);
+            if (this.day === this.to) {
+                this._stop();
+            }
+        }, PLAY_PAUSE);
+    }
+
+    _stop() {
+        clearInterval(this.timer);
+        this.timer = null;
+        const button = this.host.querySelector('[data-act="play"]');
+        if (button) {
+            button.textContent = `▶ ${tr('viewer3d.progress.play')}`;
+        }
+    }
+
+    async _save() {
+        await saveSchedule(this.schedule);
+        const { scrollTop } = this.host;
+        this._use(this.schedule, this.day);
+        this.host.scrollTop = scrollTop;
+    }
+
+    async _change(event) {
+        const { role, date } = event.target.dataset;
+        if (role === 'file' && event.target.files[0]) {
+            await this._load(event.target.files[0]);
+        } else if (date && event.target.value) {
+            const task = this.schedule.tasks[Number(event.target.closest('[data-task]').dataset.task)];
+            task[date] = event.target.value;
+            if (task.start > task.end) {
+                task[date === 'start' ? 'end' : 'start'] = event.target.value;
+            }
+            await this._save();
+        }
+    }
+
+    async _click(event) {
+        const button = event.target.closest('[data-act]');
+        const act = button?.dataset.act;
+        const index = Number(event.target.closest('[data-task]')?.dataset.task);
+        const task = this.schedule?.tasks[index];
+        if (act === 'storeys') {
+            await this._start(this._byStorey());
+        } else if (act === 'file') {
+            this.host.querySelector('[data-role="file"]').click();
+        } else if (act === 'model') {
+            const { modelId, expressId } = this.engine.findIfcWorkSchedules()[Number(button.dataset.i)];
+            await this._start(this.engine.parseIfcWorkSchedule(modelId, expressId));
+        } else if (act === 'saved') {
+            await this._start(await getSchedule(button.dataset.id));
+        } else if (act === 'play') {
+            this._play();
+        } else if (act === 'select') {
+            pick(this.engine, this.elements[index]);
+        } else if (act === 'assign') {
+            const guids = guidsOf(this.engine, this.engine.getSelectedEntities());
+            if (!guids.length) {
+                this.host.querySelector('[data-role="note"]').innerHTML = message('warn', tr('viewer3d.sets.selectFirst'));
+                return;
+            }
+            task.elements = [...new Set([...task.elements, ...guids])];
+            await this._save();
+        } else if (act === 'unassign') {
+            task.elements = [];
+            await this._save();
+        } else if (act === 'csv') {
+            download(new Blob([writeScheduleCsv(this.schedule)], { type: 'text/csv;charset=utf-8' }), `${tr('viewer3d.progress.fileName')}.csv`);
+        } else if (act === 'close') {
+            this._stop();
+            this.engine.clearTimeline();
+            this.schedule = null;
+            await this._offer();
+        }
+    }
 }

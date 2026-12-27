@@ -13,7 +13,8 @@
 const DB_NAME = 'bim-viewer-state';
 const STORE_STATE = 'modelState';
 const STORE_VIEWS = 'views';
-const DB_VERSION = 1;
+const STORE_ISSUES = 'issues';
+const DB_VERSION = 2;
 
 let _dbPromise = null;
 
@@ -30,8 +31,15 @@ function openDb() {
         const views = db.createObjectStore(STORE_VIEWS, { keyPath: 'id' });
         views.createIndex('models', 'models', { multiEntry: true });
       }
+      if (!db.objectStoreNames.contains(STORE_ISSUES)) {
+        db.createObjectStore(STORE_ISSUES, { keyPath: 'guid' });
+      }
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      // Another tab with a newer version of the viewer must not wait for this one.
+      req.result.onversionchange = () => { req.result.close(); _dbPromise = null; };
+      resolve(req.result);
+    };
     req.onerror = () => { _dbPromise = null; reject(req.error); };
   });
   return _dbPromise;
@@ -122,4 +130,20 @@ export async function viewsForModels(contentHashes) {
     if (models.length === 0) return true;            // legacy — vždy zahrnout
     return models.some(h => wanted.has(h));
   });
+}
+
+// ── issues ──────────────────────────────────────────────────────────────
+
+export async function issuePut(issue) {
+  await tx(await openDb(), STORE_ISSUES, 'readwrite', s => s.put(issue));
+}
+
+export async function issueDelete(guid) {
+  await tx(await openDb(), STORE_ISSUES, 'readwrite', s => s.delete(guid));
+}
+
+/** @returns {Promise<object[]>} from the oldest */
+export async function issuesAll() {
+  const all = await tx(await openDb(), STORE_ISSUES, 'readonly', s => s.getAll());
+  return (all || []).sort((a, b) => String(a.created).localeCompare(String(b.created)));
 }

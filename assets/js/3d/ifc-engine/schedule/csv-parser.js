@@ -1,110 +1,64 @@
-// Phase 6.14.1 — CSV → schedule parser.
-//
-// Expected columns (header row required, case-insensitive):
-//   id          — task id (required, unique)
-//   name        — task name (required)
-//   start       — ISO date or DD.MM.YYYY (required)
-//   end         — ISO date or DD.MM.YYYY (required)
-//   parent      — optional parent task id (for hierarchy)
-//   predecessors — optional, comma-separated task ids
-//   entity_ids  — optional, comma-separated 'modelId:expressId' pairs
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Michal Marvan
+// Schedule as a CSV table. Columns: name, start, end, optionally id and elements (separated by semicolons).
 
-import { generateScheduleId, generateTaskId } from './schedule-store.js';
+import { generateScheduleId } from './schedule-store.js';
+import { foldText } from '../fold-text.js';
 import '../../../common/csv.js';
 
-function normalizeDate(s) {
-    if (!s) {
-        return null;
+const HEADINGS = {
+    id: ['id'],
+    name: ['name', 'nazev', 'ukol', 'task', 'cinnost'],
+    start: ['start', 'zacatek', 'zahajeni', 'od'],
+    end: ['end', 'finish', 'konec', 'dokonceni', 'do'],
+    elements: ['elements', 'prvky', 'guid']
+};
+const REQUIRED = ['name', 'start', 'end'];
+
+function toDay(text) {
+    const value = String(text || '').trim();
+    const iso = /^\d{4}-\d{2}-\d{2}/.exec(value);
+    if (iso) {
+        return iso[0];
     }
-    const trimmed = String(s).trim();
-    // ISO: 2026-08-15
-    if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) {
-        return trimmed.slice(0, 10);
-    }
-    // DD.MM.YYYY
-    const m = trimmed.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})/);
-    if (m) {
-        const d = m[1].padStart(2, '0');
-        const mo = m[2].padStart(2, '0');
-        return `${m[3]}-${mo}-${d}`;
-    }
-    // Try Date constructor as fallback
-    const dt = new Date(trimmed);
-    if (Number.isFinite(dt.getTime())) {
-        return dt.toISOString().slice(0, 10);
-    }
-    return null;
+    const czech = /^(\d{1,2})\.\s*(\d{1,2})\.\s*(\d{4})/.exec(value);
+    return czech ? `${czech[3]}-${czech[2].padStart(2, '0')}-${czech[1].padStart(2, '0')}` : null;
 }
 
 /**
- * Parse CSV text into a Schedule object.
- * @param {string} csvText
- * @param {{ name?: string }} opts
- * @returns {{ id, name, createdAt, projectStart, projectEnd, tasks }}
+ * @param {string} text
+ * @param {{ name?: string }} [options]
+ * @returns {object} schedule, see timeline-engine.js
+ * @throws {Error} with `missing` = names of missing columns, or `empty` when no row can be used
  */
-export function parseScheduleCsv(csvText, opts = {}) {
-    const rows = globalThis.BIMCSV.parseRows(csvText).filter(row => row.some(cell => cell.trim().length > 0));
-    if (rows.length < 2) {
-        throw new Error('CSV potřebuje minimálně header + 1 řádek');
+export function parseScheduleCsv(text, { name = 'CSV' } = {}) {
+    const heading = text.slice(0, text.search(/\r?\n|$/));
+    const delimiter = heading.split(';').length > heading.split(',').length ? ';' : ',';
+    const [head = [], ...rows] = globalThis.BIMCSV.parseRows(text, { delimiter }).filter(row => row.some(cell => cell.trim()));
+    const names = head.map(foldText);
+    const column = Object.fromEntries(Object.entries(HEADINGS).map(([key, words]) => [key, names.findIndex(cell => words.includes(cell))]));
+    const missing = REQUIRED.filter(key => column[key] < 0);
+    if (missing.length) {
+        throw Object.assign(new Error(`missing columns: ${missing.join(', ')}`), { missing });
     }
-
-    const header = rows[0].map(s => s.trim().toLowerCase());
-    const colIdx = (name) => header.indexOf(name);
-    const reqCols = ['id', 'name', 'start', 'end'];
-    for (const c of reqCols) {
-        if (colIdx(c) < 0) {
-            throw new Error(`CSV postrádá povinný sloupec: ${c}`);
-        }
+    const cell = (row, key) => (column[key] < 0 ? '' : String(row[column[key]] ?? '').trim());
+    const tasks = rows.map((row, i) => ({
+        id: cell(row, 'id') || String(i + 1),
+        name: cell(row, 'name'),
+        start: toDay(cell(row, 'start')),
+        end: toDay(cell(row, 'end')),
+        elements: cell(row, 'elements').split(/[;\n]/).map(rule => rule.trim()).filter(Boolean)
+    })).filter(task => task.name && task.start && task.end && task.start <= task.end);
+    if (!tasks.length) {
+        throw Object.assign(new Error('no usable rows'), { empty: true });
     }
-    const idIdx = colIdx('id');
-    const nameIdx = colIdx('name');
-    const startIdx = colIdx('start');
-    const endIdx = colIdx('end');
-    const parentIdx = colIdx('parent');
-    const predsIdx = colIdx('predecessors');
-    const entitiesIdx = colIdx('entity_ids');
+    return { id: generateScheduleId(), name, createdAt: Date.now(), tasks };
+}
 
-    const tasks = [];
-    let projectStart = null, projectEnd = null;
-    for (let i = 1; i < rows.length; i++) {
-        const cells = rows[i];
-        const id = String(cells[idIdx] || '').trim();
-        const name = String(cells[nameIdx] || '').trim();
-        const start = normalizeDate(cells[startIdx]);
-        const end = normalizeDate(cells[endIdx]);
-        if (!id || !name || !start || !end) {
-            console.warn(`Skipping CSV row ${i + 1}: missing required fields`);
-            continue;
-        }
-        const parent = parentIdx >= 0 ? String(cells[parentIdx] || '').trim() || null : null;
-        const predecessors = predsIdx >= 0
-            ? String(cells[predsIdx] || '').split(',').map(s => s.trim()).filter(Boolean)
-            : [];
-        const entityLinks = entitiesIdx >= 0
-            ? String(cells[entitiesIdx] || '').split(',').map(s => s.trim()).filter(Boolean).map(pair => {
-                const [modelId, expressId] = pair.split(':');
-                return { modelId, expressId: parseInt(expressId, 10) };
-            }).filter(l => l.modelId && Number.isFinite(l.expressId))
-            : [];
-        tasks.push({ id, name, parentId: parent, start, end, predecessors, entityLinks });
-
-        if (!projectStart || start < projectStart) {
-            projectStart = start;
-        }
-        if (!projectEnd || end > projectEnd) {
-            projectEnd = end;
-        }
-    }
-    if (tasks.length === 0) {
-        throw new Error('CSV neobsahuje žádné platné úkoly');
-    }
-
-    return {
-        id: generateScheduleId(),
-        name: opts.name || `Schedule ${new Date().toISOString().slice(0, 10)}`,
-        createdAt: Date.now(),
-        projectStart,
-        projectEnd,
-        tasks,
-    };
+/** @returns {string} CSV that parseScheduleCsv() reads back */
+export function writeScheduleCsv({ tasks }) {
+    return globalThis.BIMCSV.encodeRows([
+        ['id', 'name', 'start', 'end', 'elements'],
+        ...tasks.map(({ id, name, start, end, elements }) => [id, name, start, end, elements.join(';')])
+    ]);
 }

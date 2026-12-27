@@ -31,7 +31,7 @@
         return (options.bom === false ? '' : BOM) + body + (options.finalNewline === false || !body ? '' : newline);
     }
 
-    function parseRows(input) {
+    function parseRows(input, { delimiter = ',' } = {}) {
         const text = String(input ?? '').replace(/^\uFEFF/, '');
         if (!text) {
             return [];
@@ -56,7 +56,7 @@
             }
             if (char === '"' && field === '') {
                 quoted = true;
-            } else if (char === ',') {
+            } else if (char === delimiter) {
                 row.push(field);
                 field = '';
             } else if (char === '\r' || char === '\n') {

@@ -1,281 +1,291 @@
-// Issues tracker — CDE-grade markup with comments thread + BCF export.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Michal Marvan
+//
+// Issues: a click on the model, a text, done. The view, a picture and the selected elements are kept
+// with it. Exchange with other programs is in BCF.
 
-import { VERSION_FILE, VIEWPOINT_FILE, cameraToIfc, cameraToScene, readTopic, writeTopic } from '../bcf.js';
+import { tr } from '../i18n.js';
+import { cameraToIfc, cameraToScene, sceneFrame } from '../bcf.js';
+import { readBcf, writeBcf } from '../bcf-file.js';
+import { STATUSES, STATUS_COLORS, issueDelete, issuePut, issuesAll, showIssuePins } from '../issues.js';
+import { download, emptyState, escapeHtml, guidsOf, itemsOf, message, pickPoint, recall, remember, scenePicture, swatch } from './panel-kit.js';
 
-const STORE = 'bim_checker_issues_v1';
-const load = () => {
-    try {
-        return JSON.parse(localStorage.getItem(STORE) || '[]');
-    } catch {
-        return [];
-    }
-};
-
-const STATUSES = ['Open', 'In Review', 'Resolved', 'Closed'];
+const AUTHOR = 'bim_checker_issue_author';
+const OLD_STORE = 'bim_checker_issues_v1';
 const PRIORITIES = ['Low', 'Normal', 'High', 'Critical'];
+const label = (group, value) => {
+    const key = `viewer3d.issues.${group}.${value}`;
+    const text = tr(key);
+    return text === key ? value : text;
+};
+const date = value => new Date(value).toLocaleString(document.documentElement.lang || undefined, { dateStyle: 'short', timeStyle: 'short' });
 
 export default class IssuesPanel {
-    constructor({ engine, host, titleEl }) {
+    constructor({ engine, host, titleEl, ctx }) {
         this.engine = engine;
         this.host = host;
-        titleEl.textContent = 'Issues';
-        this._editIdx = -1;
+        this.first = ctx?.issue;
+        this.newIssue = ctx?.newIssue;
+        titleEl.textContent = tr('viewer3d.tool.issues');
     }
 
-    mount() { this._render(); }
-
-    _save(list) {
-        try {
-            localStorage.setItem(STORE, JSON.stringify(list));
-            return true;
-        } catch (e) {
-            this._msg(`Uložení selhalo: ${e.message}`, 'err');
-            return false;
-        }
-    }
-
-    _msg(text, kind) {
-        const box = this.host.querySelector('[data-role="msg"]');
-        if (!box) {
-            return;
-        }
-        box.className = `v3d-panel__msg v3d-panel__msg--${kind}`;
-        box.textContent = text;
-        box.hidden = false;
-    }
-
-    _render() {
-        const list = load();
-        this.host.innerHTML = `
-            <div class="v3d-panel__row">
-                <button class="v3d-panel__btn v3d-panel__btn--primary" data-act="new">＋ Nový issue</button>
-                <button class="v3d-panel__btn v3d-panel__btn--sm" data-act="bcf">⇣ BCF</button>
-                <button class="v3d-panel__btn v3d-panel__btn--sm" data-act="bcf-import">⇡ BCF</button>
-                <input type="file" data-act="bcf-import-file" accept=".bcf,.bcfzip" hidden>
-            </div>
-            <div class="v3d-panel__msg" data-role="msg" hidden></div>
-            ${list.length ? `
-                <div class="v3d-panel__section">
-                    ${list.map((it, i) => `
-                        <div class="v3d-panel__item">
-                            <div class="v3d-panel__item-main">
-                                <div class="v3d-panel__item-title">${escapeHtml(it.title) || '(bez názvu)'}</div>
-                                <div class="v3d-panel__item-sub">${escapeHtml(it.priority)} · ${escapeHtml(it.assignee || '—')} · ${(it.comments || []).length} kom.</div>
-                            </div>
-                            <span class="v3d-panel__badge">${escapeHtml(it.status)}</span>
-                            <button class="v3d-panel__item-btn" data-act="open" data-i="${i}" title="Otevřít">⌖</button>
-                            <button class="v3d-panel__item-btn v3d-panel__item-btn--danger" data-act="del" data-i="${i}" title="Smazat">✕</button>
-                        </div>
-                    `).join('')}
-                </div>
-            ` : `
-                <div class="v3d-panel__empty">
-                    <div class="v3d-panel__empty-icon">🗒️</div>
-                    <p>Žádné issues.<br>Vytvořte nový nebo importujte BCF.</p>
-                </div>
-            `}
-            <div data-role="editor"></div>
-        `;
-        this.host.querySelector('[data-act="new"]').addEventListener('click', () => this._edit(-1));
-        this.host.querySelector('[data-act="bcf"]').addEventListener('click', () => this._exportBcf());
-        this.host.querySelector('[data-act="bcf-import"]').addEventListener('click', () => this.host.querySelector('[data-act="bcf-import-file"]').click());
-        this.host.querySelector('[data-act="bcf-import-file"]').addEventListener('change', (e) => this._importBcf(e.target.files[0]));
-        this.host.querySelectorAll('[data-act="open"]').forEach((b) => b.addEventListener('click', () => this._open(parseInt(b.dataset.i, 10))));
-        this.host.querySelectorAll('[data-act="del"]').forEach((b) => b.addEventListener('click', () => {
-            if (!confirm('Smazat tento issue?')) {
-                return;
-            }
-            const next = load();
-            next.splice(parseInt(b.dataset.i, 10), 1);
-            if (this._save(next)) {
-                this._render();
-            }
-        }));
-    }
-
-    _edit(i) {
-        const list = load();
-        const it = i >= 0 ? list[i] : { guid: crypto.randomUUID(), title: '', description: '', priority: 'Normal', status: 'Open', assignee: '', created: new Date().toISOString(), comments: [] };
-        const editor = this.host.querySelector('[data-role="editor"]');
-        editor.innerHTML = `
-            <hr class="v3d-panel__divider">
-            <div class="v3d-panel__section">
-                <h4>${i < 0 ? 'Nový issue' : 'Upravit issue'}</h4>
-                <div class="v3d-panel__field">
-                    <label>Název</label>
-                    <input class="v3d-panel__input" data-f="title" value="${escAttr(it.title)}" maxlength="120" placeholder="Název issue">
-                </div>
-                <div class="v3d-panel__field">
-                    <label>Popis</label>
-                    <textarea class="v3d-panel__textarea" data-f="description" placeholder="Popis" rows="3" maxlength="2000">${escapeHtml(it.description)}</textarea>
-                </div>
-                <div class="v3d-panel__field">
-                    <label>Priorita / stav</label>
-                    <div class="v3d-panel__row">
-                        <select class="v3d-panel__select" data-f="priority">${PRIORITIES.map((p) => `<option ${p === it.priority ? 'selected' : ''}>${p}</option>`).join('')}</select>
-                        <select class="v3d-panel__select" data-f="status">${STATUSES.map((s) => `<option ${s === it.status ? 'selected' : ''}>${s}</option>`).join('')}</select>
-                    </div>
-                </div>
-                <div class="v3d-panel__field">
-                    <label>Přiřazeno</label>
-                    <input class="v3d-panel__input" data-f="assignee" value="${escAttr(it.assignee || '')}" placeholder="Přiřazeno" maxlength="80">
-                </div>
-                <div class="v3d-panel__row">
-                    <button class="v3d-panel__btn v3d-panel__btn--primary" data-act="save">Uložit</button>
-                    <button class="v3d-panel__btn" data-act="cancel">Zrušit</button>
-                </div>
-            </div>
-        `;
-        editor.querySelector('[data-act="save"]').addEventListener('click', () => {
-            const get = (k) => editor.querySelector(`[data-f="${k}"]`).value.slice(0, 2000);
-            const updated = { ...it, title: get('title'), description: get('description'), priority: get('priority'), status: get('status'), assignee: get('assignee') };
-            if (i < 0) {
-                // Capture current viewpoint
-                try {
-                    updated.viewpoint = this.engine.getCameraState?.();
-                    updated.highlights = this.engine.getHighlightedIds?.() || [];
-                    updated.camera = cameraToIfc(this.engine, updated.viewpoint);
-                    updated.components = this._guidsOf([...updated.highlights, ...(this.engine.getSelectedEntities?.() || [])]);
-                } catch {
-                    // viewpoint capture is best-effort
-                }
-                list.push(updated);
-            } else {
-                list[i] = updated;
-            }
-            if (this._save(list)) {
-                this._render();
+    async mount() {
+        this.host.addEventListener('click', event => this._click(event));
+        this.host.addEventListener('change', event => {
+            if (event.target.dataset.role === 'file' && event.target.files[0]) {
+                this._import(event.target.files[0]);
             }
         });
-        editor.querySelector('[data-act="cancel"]').addEventListener('click', () => { editor.innerHTML = ''; });
+        await this._takeOldIssues();
+        if (this.newIssue) {
+            await this.create(this.newIssue.point, this.newIssue.title);
+        } else {
+            await (this.first ? this.open(this.first) : this.list());
+        }
     }
 
-    _open(i) {
-        const it = load()[i];
-        if (!it) {
+    destroy() {
+        this._stopPicking();
+        this.destroyed = true;
+    }
+
+    /** Issues of the previous version were kept in localStorage. */
+    async _takeOldIssues() {
+        const old = recall(OLD_STORE, []);
+        for (const issue of Array.isArray(old) ? old : []) {
+            await issuePut({ ...issue, guid: issue.guid || crypto.randomUUID() });
+        }
+        localStorage.removeItem(OLD_STORE);
+    }
+
+    _stopPicking() {
+        this.stopPicking?.();
+        this.stopPicking = null;
+    }
+
+    async list(note = '') {
+        this._stopPicking();
+        this.issue = null;
+        const issues = await issuesAll();
+        if (this.destroyed) {
             return;
         }
-        const camera = cameraToScene(this.engine, it.camera) || it.viewpoint;
+        this.host.innerHTML = `
+            <div class="v3d-panel__section">
+                <button type="button" class="v3d-panel__btn v3d-panel__btn--primary v3d-panel__btn--block" data-act="new">＋ ${tr('viewer3d.issues.new')}</button>
+            </div>
+            ${note}
+            ${issues.length ? issues.map((issue, i) => `
+                <button type="button" class="v3d-row" data-issue="${escapeHtml(issue.guid)}">
+                    ${swatch(STATUS_COLORS[issue.status] ?? STATUS_COLORS.Open)}
+                    <span class="v3d-row__title">${i + 1}. ${escapeHtml(issue.title || tr('viewer3d.tree.unnamed'))}</span>
+                    <span class="v3d-row__count">${escapeHtml(label('status', issue.status))}</span>
+                    <span class="v3d-row__sub">${[label('priority', issue.priority), issue.assignee, issue.comments?.length && `💬 ${issue.comments.length}`].filter(Boolean).map(escapeHtml).join(' · ')}</span>
+                </button>`).join('') : emptyState('📍', tr('viewer3d.issues.empty'))}
+            <hr class="v3d-panel__divider">
+            <div class="v3d-panel__row">
+                <button type="button" class="v3d-panel__btn v3d-panel__btn--sm" data-act="export"${issues.length ? '' : ' disabled'}>⇣ ${tr('viewer3d.issues.export')}</button>
+                <button type="button" class="v3d-panel__btn v3d-panel__btn--sm" data-act="import">⇡ ${tr('viewer3d.issues.import')}</button>
+                <input type="file" data-role="file" accept=".bcf,.bcfzip" hidden>
+            </div>
+            <p class="v3d-panel__hint">${tr('viewer3d.issues.bcfHint')}</p>`;
+    }
+
+    _askForPlace() {
+        this.host.innerHTML = `
+            ${message('ok', tr('viewer3d.issues.clickModel'))}
+            <div class="v3d-panel__row">
+                <button type="button" class="v3d-panel__btn" data-act="no-place">${tr('viewer3d.issues.noPlace')}</button>
+                <button type="button" class="v3d-panel__btn" data-act="back">${tr('viewer3d.kit.cancel')}</button>
+            </div>`;
+        this.stopPicking = pickPoint(this.engine, point => {
+            if (point) {
+                this._stopPicking();
+                this.create(point);
+            }
+        });
+    }
+
+    /** @param {[number, number, number]|null} point - place in the scene */
+    async create(point, title = '') {
+        this._stopPicking();
+        const engine = this.engine;
+        const guid = crypto.randomUUID();
+        const frame = sceneFrame(engine);
+        if (point) {
+            engine.addPin({ id: guid, label: '+', color: STATUS_COLORS.Open, point });
+        }
+        this._edit({
+            guid,
+            title,
+            description: '',
+            priority: 'Normal',
+            status: 'Open',
+            assignee: '',
+            created: new Date().toISOString(),
+            comments: [],
+            camera: cameraToIfc(engine, engine.getCameraState()),
+            components: guidsOf(engine, engine.getSelectedEntities()),
+            models: engine.getModels().map(model => model.name),
+            pin: point && frame ? frame.point(point) : null,
+            snapshot: await scenePicture(engine)
+        }, true);
+    }
+
+    async open(guid) {
+        this._stopPicking();
+        const issue = (await issuesAll()).find(item => item.guid === guid);
+        if (!issue || this.destroyed) {
+            return;
+        }
+        const camera = cameraToScene(this.engine, issue.camera);
         if (camera) {
-            try {
-                this.engine.setCameraState?.(camera);
-            } catch {
-                // ignore
-            }
+            this.engine.setCameraState(camera);
         }
-        const highlights = this._itemsOf(it.components) || it.highlights;
-        if (highlights?.length) {
-            try {
-                this.engine.clearHighlights?.();
-                this.engine.highlight?.(highlights);
-            } catch {
-                // ignore
-            }
-        }
-        this._edit(i);
+        this.engine.selectEntities(itemsOf(this.engine, issue.components || []), 'replace');
+        this._edit(issue, false);
     }
 
-    /** IFC GUIDs of engine items, without duplicates. */
-    _guidsOf(items) {
-        return [...new Set(items.map((item) => this.engine.getEntityMeta?.(item.modelId, item.expressId)?.guid).filter(Boolean))];
-    }
-
-    /** Engine items of IFC GUIDs in the loaded models, null when none is there. */
-    _itemsOf(guids) {
-        if (!guids?.length || !this.engine.resolveGuids) {
-            return null;
-        }
-        const items = this.engine.getModels().flatMap(({ modelId }) =>
-            [...this.engine.resolveGuids(modelId, guids).values()].map((expressId) => ({ modelId, expressId })));
-        return items.length ? items : null;
-    }
-
-    async _exportBcf() {
-        try {
-            const list = load();
-            if (!list.length) {
-                this._msg('Žádné issues k exportu.', 'warn');
-                return;
-            }
-            const JSZip = await import('../../vendor/optional/jszip.js').then((m) => m.default);
-            const zip = new JSZip();
-            zip.file('bcf.version', VERSION_FILE);
-            list.forEach((it) => {
-                it.guid = it.guid || crypto.randomUUID();
-                const { markup, viewpoint } = writeTopic({
-                    ...it,
-                    camera: it.camera || cameraToIfc(this.engine, it.viewpoint),
-                    components: it.components || this._guidsOf(it.highlights || []),
-                });
-                const folder = zip.folder(it.guid);
-                folder.file('markup.bcf', markup);
-                if (viewpoint) {
-                    folder.file(VIEWPOINT_FILE, viewpoint);
-                }
-            });
-            this._save(list);
-            const blob = await zip.generateAsync({ type: 'blob' });
-            download(blob, `issues-${Date.now()}.bcf`);
-            this._msg(`Exportováno ${list.length} issues do BCF.`, 'ok');
-        } catch (e) {
-            this._msg(`BCF export selhal: ${e.message}`, 'err');
-        }
-    }
-
-    async _importBcf(file) {
-        if (!file) {
+    _edit(issue, isNew) {
+        if (this.destroyed) {
             return;
         }
-        try {
-            const JSZip = await import('../../vendor/optional/jszip.js').then((m) => m.default);
-            const zip = await JSZip.loadAsync(file);
-            const list = load();
-            let added = 0;
-            for (const name of Object.keys(zip.files)) {
-                if (!name.endsWith('markup.bcf')) {
-                    continue;
-                }
-                const folder = name.slice(0, -'markup.bcf'.length);
-                const files = {};
-                for (const path of Object.keys(zip.files)) {
-                    if (path.startsWith(folder) && path.endsWith('.bcfv')) {
-                        files[path.slice(folder.length)] = await zip.files[path].async('string');
-                    }
-                }
-                const issue = readTopic(await zip.files[name].async('string'), (file) => files[file] || null);
-                if (!issue) {
-                    continue;
-                }
-                const known = list.findIndex((it) => it.guid === issue.guid);
-                if (known >= 0) {
-                    list[known] = issue;
-                } else {
-                    list.push(issue);
-                }
-                added++;
-            }
-            if (this._save(list)) {
-                this._render();
-                this._msg(`Importováno ${added} issues z BCF.`, 'ok');
-            }
-        } catch (e) {
-            this._msg(`BCF import selhal: ${e.message}`, 'err');
+        this.issue = issue;
+        const options = (group, values, current) => [...new Set([...values, current])].map(value =>
+            `<option value="${escapeHtml(value)}"${value === current ? ' selected' : ''}>${escapeHtml(label(group, value))}</option>`).join('');
+        this.host.innerHTML = `
+            <button type="button" class="v3d-panel__btn v3d-panel__btn--sm v3d-panel__field" data-act="back">← ${tr('viewer3d.issues.all')}</button>
+            <div data-role="note"></div>
+            ${issue.snapshot ? `<img class="v3d-picture" src="${escapeHtml(issue.snapshot)}" alt="">` : ''}
+            <div class="v3d-panel__field">
+                <label>${tr('viewer3d.issues.title')}</label>
+                <input class="v3d-panel__input" data-role="title" maxlength="200" value="${escapeHtml(issue.title)}">
+            </div>
+            <div class="v3d-panel__field">
+                <label>${tr('viewer3d.issues.description')}</label>
+                <textarea class="v3d-panel__textarea" data-role="description" rows="3">${escapeHtml(issue.description)}</textarea>
+            </div>
+            <div class="v3d-panel__row v3d-panel__field">
+                <select class="v3d-panel__select" data-role="status" aria-label="${tr('viewer3d.issues.status')}">${options('status', STATUSES, issue.status)}</select>
+                <select class="v3d-panel__select" data-role="priority" aria-label="${tr('viewer3d.issues.priority')}">${options('priority', PRIORITIES, issue.priority)}</select>
+            </div>
+            <div class="v3d-panel__field">
+                <label>${tr('viewer3d.issues.assignee')}</label>
+                <input class="v3d-panel__input" data-role="assignee" maxlength="100" value="${escapeHtml(issue.assignee)}">
+            </div>
+            <div class="v3d-panel__field">
+                <label>${tr('viewer3d.issues.author')}</label>
+                <input class="v3d-panel__input" data-role="author" maxlength="100" value="${escapeHtml(recall(AUTHOR, ''))}">
+            </div>
+            <div class="v3d-panel__row v3d-panel__field">
+                <button type="button" class="v3d-panel__btn v3d-panel__btn--primary v3d-panel__grow" data-act="save">${tr('viewer3d.kit.save')}</button>
+                ${isNew ? '' : `<button type="button" class="v3d-panel__btn" data-act="delete">${tr('viewer3d.common.delete')}</button>`}
+            </div>
+            ${isNew ? '' : `
+                <p class="v3d-panel__hint">${escapeHtml([issue.author, date(issue.created)].filter(Boolean).join(' · '))}</p>
+                <h4>${tr('viewer3d.issues.comments')}</h4>
+                ${(issue.comments || []).map(comment => `
+                    <div class="v3d-comment"><b>${escapeHtml(comment.author)}</b> <span class="v3d-panel__hint">${escapeHtml(date(comment.date))}</span><p>${escapeHtml(comment.text)}</p></div>`).join('')}
+                <textarea class="v3d-panel__textarea" data-role="comment" rows="2" placeholder="${tr('viewer3d.issues.comment')}" aria-label="${tr('viewer3d.issues.comment')}"></textarea>
+                <button type="button" class="v3d-panel__btn v3d-panel__btn--sm" data-act="comment">${tr('viewer3d.issues.addComment')}</button>`}`;
+        if (isNew) {
+            this._value('title').focus();
         }
     }
 
-    destroy() {}
-}
+    _value(role) {
+        return this.host.querySelector(`[data-role="${role}"]`);
+    }
 
-function escapeHtml(s) {
-    return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-}
-function escAttr(s) {
-    return escapeHtml(s);
-}
-function download(blob, name) {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = name;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    /** The issue with what is written in the form now. */
+    _written() {
+        const author = this._value('author').value.trim();
+        remember(AUTHOR, author);
+        const fields = Object.fromEntries(['title', 'description', 'status', 'priority', 'assignee'].map(role => [role, this._value(role).value.trim()]));
+        return { ...this.issue, ...fields, author: this.issue.author || author };
+    }
+
+    async save() {
+        const issue = this._written();
+        if (!issue.title) {
+            this._value('note').innerHTML = message('warn', tr('viewer3d.issues.titleFirst'));
+            this._value('title').focus();
+            return;
+        }
+        await this._store(issue);
+        await this.list(message('ok', tr('viewer3d.issues.saved')));
+    }
+
+    async addComment() {
+        const text = this._value('comment').value.trim();
+        if (!text) {
+            return;
+        }
+        const issue = this._written();
+        const comment = { guid: crypto.randomUUID(), text, author: recall(AUTHOR, ''), date: new Date().toISOString() };
+        const changed = { ...issue, comments: [...(issue.comments || []), comment] };
+        await this._store(changed);
+        this._edit(changed, false);
+    }
+
+    async _store(issue) {
+        try {
+            await issuePut(issue);
+        } catch (error) {
+            console.warn('[issues] saving failed:', error);
+            this._value('note').innerHTML = message('err', tr('viewer3d.kit.notSaved'));
+            throw error;
+        }
+        await showIssuePins(this.engine);
+    }
+
+    async _export() {
+        const issues = await issuesAll();
+        download(await writeBcf(issues), `${tr('viewer3d.issues.file')}.bcf`);
+    }
+
+    async _import(file) {
+        try {
+            const known = new Map((await issuesAll()).map(issue => [issue.guid, issue]));
+            const issues = await readBcf(file);
+            for (const issue of issues) {
+                const { pin = null, models = this.engine.getModels().map(model => model.name) } = known.get(issue.guid) || {};
+                await issuePut({ ...issue, pin, models });
+            }
+            await showIssuePins(this.engine);
+            await this.list(message(issues.length ? 'ok' : 'warn', tr('viewer3d.issues.imported', { count: issues.length })));
+        } catch (error) {
+            console.warn('[issues] BCF import failed:', error);
+            await this.list(message('err', tr('viewer3d.common.importFailed', { error: error.message })));
+        }
+    }
+
+    async _click(event) {
+        const row = event.target.closest('[data-issue]');
+        if (row) {
+            await this.open(row.dataset.issue);
+            return;
+        }
+        const act = event.target.closest('[data-act]')?.dataset.act;
+        if (act === 'new') {
+            this._askForPlace();
+        } else if (act === 'no-place') {
+            await this.create(null);
+        } else if (act === 'back') {
+            await showIssuePins(this.engine);
+            await this.list();
+        } else if (act === 'save') {
+            await this.save();
+        } else if (act === 'comment') {
+            await this.addComment();
+        } else if (act === 'delete' && confirm(tr('viewer3d.issues.delete', { title: this.issue.title }))) {
+            await issueDelete(this.issue.guid);
+            await showIssuePins(this.engine);
+            await this.list();
+        } else if (act === 'export') {
+            await this._export();
+        } else if (act === 'import') {
+            this._value('file').click();
+        }
+    }
 }

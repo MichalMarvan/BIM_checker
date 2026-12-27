@@ -1,315 +1,226 @@
-// Phase 6.7 — Clash detector.
-//
-// Two-phase: bbox broad-phase + optional triangle-vs-triangle narrow-phase
-// via three-mesh-bvh (lazy-loaded).
-//
-// detectClashes(viewer, opts) → { clashes, stats }
-//
-// opts:
-//   method:    'bbox' | 'mesh'
-//   pairing:   'all' | 'types' | 'sets'
-//   typeRules: [{ a: 'IfcWall', b: 'IfcPipeFitting' }, ...]
-//   setItems:  { a: [{modelId, expressId}], b: [{modelId, expressId}] }
-//   clashTypes:        ['hard', 'clearance', 'duplicate']
-//   clearanceMm:       50    // gap < this counts as clearance
-//   duplicateToleranceMm: 100 // bbox center distance < this AND same ifcType
-//   modelUnitsToMm:    1000  // engine works in meters by default → 1m=1000mm
-//
-// clashes:
-//   { id, type: 'hard'|'clearance'|'duplicate',
-//     a: { modelId, expressId, ifcType, name },
-//     b: { modelId, expressId, ifcType, name },
-//     distance: number,        // mm; 0 for hard, >0 for clearance, ~0 for duplicate
-//     clashPoint: [x,y,z],     // bbox-overlap center or midpoint between bboxes
-//   }
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Michal Marvan
+// Clash detection on the real shape of elements: candidates by their boxes, then the triangles.
+// The size of a clash is the thickness of the overlap, so elements that merely touch are not reported.
 
 import * as THREE from 'three';
+import { extractElementGeometry } from './merged-model.js';
 
-let _bvhPromise = null;
-async function loadBvh() {
-    if (!_bvhPromise) {
-        _bvhPromise = import('three-mesh-bvh').then(m => m);
-    }
-    return _bvhPromise;
-}
+const MM = 1000;
+const DEFAULT_TOLERANCE_MM = 10;
+const MAX_CONTACT_POINTS = 16;
+const YIELD_AFTER_MS = 40;
+/** Not a solid part of the building, compared only when chosen explicitly. */
+const NOT_SOLID = new Set(['IFCSPACE', 'IFCOPENINGELEMENT', 'IFCSITE', 'IFCVIRTUALELEMENT', 'IFCANNOTATION', 'IFCGRID', 'IFCGEOGRAPHICELEMENT', 'IFCEXTERNALSPATIALELEMENT']);
+const RAYS = [[0.577, 0.211, 0.789], [-0.333, 0.881, 0.337], [0.827, -0.439, -0.289]].flatMap(d => [new THREE.Vector3(...d).normalize(), new THREE.Vector3(...d).normalize().negate()]);
 
-function bboxOf(mesh) {
-    mesh.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(mesh);
-    return box;
-}
+const keyOf = item => `${item.modelId}|${item.expressId}`;
 
-function bboxIntersects(a, b) {
-    return !(a.max.x < b.min.x || a.min.x > b.max.x ||
-           a.max.y < b.min.y || a.min.y > b.max.y ||
-           a.max.z < b.min.z || a.min.z > b.max.z);
-}
-
-/** Minimum distance between two non-overlapping AABBs in 3D, or 0 if overlapping. */
-function bboxDistance(a, b) {
-    const dx = Math.max(0, Math.max(a.min.x - b.max.x, b.min.x - a.max.x));
-    const dy = Math.max(0, Math.max(a.min.y - b.max.y, b.min.y - a.max.y));
-    const dz = Math.max(0, Math.max(a.min.z - b.max.z, b.min.z - a.max.z));
-    return Math.sqrt(dx * dx + dy * dy + dz * dz);
-}
-
-function bboxOverlapCenter(a, b) {
-    const min = new THREE.Vector3(
-        Math.max(a.min.x, b.min.x),
-        Math.max(a.min.y, b.min.y),
-        Math.max(a.min.z, b.min.z),
-    );
-    const max = new THREE.Vector3(
-        Math.min(a.max.x, b.max.x),
-        Math.min(a.max.y, b.max.y),
-        Math.min(a.max.z, b.max.z),
-    );
-    return [(min.x + max.x) / 2, (min.y + max.y) / 2, (min.z + max.z) / 2];
-}
-
-function midpointBetweenBoxes(a, b) {
-    const ca = a.getCenter(new THREE.Vector3());
-    const cb = b.getCenter(new THREE.Vector3());
-    return [(ca.x + cb.x) / 2, (ca.y + cb.y) / 2, (ca.z + cb.z) / 2];
-}
-
-function entityKey(modelId, expressId) {
-    return `${modelId}|${expressId}`;
-}
-
-function buildEntityList(viewer, predicate) {
-    // Group meshes by entity (modelId, expressId) — one entity may have
-    // multiple meshes (multiple representations).
-    const entities = new Map(); // key → { modelId, expressId, ifcType, meshes, bbox }
-    for (const [modelId, m] of viewer._models) {
-        if (m.merged) {
-            // Merged model: per-element world bboxes from the element table.
-            // No per-element meshes exist, so the 'mesh' narrow phase falls back
-            // to bbox results for these entries (see detectClashes guard).
-            const boxes = typeof viewer._mergedElementBoxes === 'function'
-                ? viewer._mergedElementBoxes(m)
-                : new Map();
-            for (const [expressId, bbox] of boxes) {
-                const info = m.elementInfo && m.elementInfo.get(expressId);
-                entities.set(entityKey(modelId, expressId), {
-                    modelId,
-                    expressId,
-                    ifcType: info ? info.ifcType : null,
-                    meshes: [],
-                    bbox: bbox.clone(),
-                });
+function collectElements(viewer) {
+    const elements = new Map();
+    for (const [modelId, model] of viewer._models) {
+        if (model.merged) {
+            for (const [expressId, box] of viewer._mergedElementBoxes(model)) {
+                const geometry = () => {
+                    const part = extractElementGeometry(model.meshes[0], model.mergedTable, expressId);
+                    return part ? [part.applyMatrix4(model.meshes[0].matrixWorld)] : [];
+                };
+                elements.set(`${modelId}|${expressId}`, { modelId, expressId, ifcType: model.elementInfo?.get(expressId)?.ifcType || '', box, geometry });
             }
             continue;
         }
-        const meshes = m.meshes;
-        for (const mesh of meshes) {
-            const ud = mesh.userData;
-            if (!ud?.modelId || ud.expressId === null || ud.expressId === undefined) {
+        for (const mesh of model.meshes) {
+            const { expressId, ifcType } = mesh.userData;
+            if (expressId === null || expressId === undefined) {
                 continue;
             }
-            const key = entityKey(ud.modelId, ud.expressId);
-            let entry = entities.get(key);
-            if (!entry) {
-                entry = {
-                    modelId: ud.modelId, expressId: ud.expressId, ifcType: ud.ifcType,
-                    meshes: [], bbox: new THREE.Box3(),
-                };
-                entities.set(key, entry);
-            }
-            entry.meshes.push(mesh);
-            const meshBox = bboxOf(mesh);
-            entry.bbox.union(meshBox);
+            mesh.updateMatrixWorld(true);
+            const key = `${modelId}|${expressId}`;
+            const element = elements.get(key) || { modelId, expressId, ifcType: ifcType || '', box: new THREE.Box3(), parts: [], geometry() { return this.parts.map(part => part.geometry.clone().applyMatrix4(part.matrixWorld)); } };
+            element.parts.push(mesh);
+            element.box.expandByObject(mesh);
+            elements.set(key, element);
         }
     }
-    const list = [...entities.values()];
-    return predicate ? list.filter(predicate) : list;
+    return elements;
 }
 
-function buildPairs(entities, opts) {
-    const pairs = [];
-    if (opts.pairing === 'all') {
-        for (let i = 0; i < entities.length; i++) {
-            for (let j = i + 1; j < entities.length; j++) {
-                pairs.push([entities[i], entities[j]]);
+/** Pairs whose boxes are closer than `gap`, found by sweeping along the X axis. */
+function* candidatePairs(elements, isPair, gap) {
+    const sorted = [...elements].sort((a, b) => a.box.min.x - b.box.min.x);
+    let active = [];
+    for (const b of sorted) {
+        active = active.filter(a => a.box.max.x + gap >= b.box.min.x);
+        for (const a of active) {
+            if (a.box.max.y + gap >= b.box.min.y && b.box.max.y + gap >= a.box.min.y
+                && a.box.max.z + gap >= b.box.min.z && b.box.max.z + gap >= a.box.min.z && isPair(a, b)) {
+                yield [a, b];
             }
         }
-    } else if (opts.pairing === 'types') {
-        const rules = opts.typeRules || [];
-        if (rules.length === 0) {
-            return [];
+        active.push(b);
+    }
+}
+
+const overlapOf = (a, b) => new THREE.Vector3().subVectors(a.max.clone().min(b.max), a.min.clone().max(b.min));
+const smallest = v => Math.min(v.x, v.y, v.z);
+
+function sameBox(a, b, tolerance) {
+    return ['x', 'y', 'z'].every(axis => Math.abs(a.min[axis] - b.min[axis]) <= tolerance && Math.abs(a.max[axis] - b.max[axis]) <= tolerance);
+}
+
+/**
+ * Is the point inside the solid? Crossings are counted with their direction, so overlapping parts are
+ * fine. The count is the same in every direction, unless the surface is open and has no inside; one
+ * direction may differ because of a ray that goes exactly through an edge.
+ */
+function isInside(tree, point) {
+    const counts = RAYS.map(direction => tree.raycast(new THREE.Ray(point, direction), THREE.DoubleSide)
+        .reduce((sum, hit) => sum + Math.sign(hit.face.normal.dot(direction)), 0));
+    const [low, high] = [Math.min(...counts), Math.max(...counts)];
+    return [low, high].some(count => count !== 0 && counts.filter(other => other === count).length >= RAYS.length - 1);
+}
+
+function spread(list, count) {
+    return list.length <= count ? list : Array.from({ length: count }, (_, i) => list[Math.floor(i * list.length / count)]);
+}
+
+function verticesInside(tree, other, box) {
+    const position = other.geometry.getAttribute('position');
+    const candidates = [];
+    for (let i = 0; i < position.count; i++) {
+        const point = new THREE.Vector3().fromBufferAttribute(position, i);
+        if (box.containsPoint(point)) {
+            candidates.push(point);
         }
-        const byType = new Map();
-        for (const e of entities) {
-            const t = String(e.ifcType || '').toUpperCase();
-            let arr = byType.get(t);
-            if (!arr) {
-                arr = []; byType.set(t, arr);
+    }
+    return spread(candidates, MAX_CONTACT_POINTS).filter(point => isInside(tree, point));
+}
+
+/**
+ * Thickness of the common volume of two solids, as large as can be proved by points inside both.
+ * Overlaps up to `tolerance` are not measured, which makes the many merely touching pairs quick.
+ * @returns {{ size: number, point: THREE.Vector3 }|null}
+ */
+function overlapOfSolids(a, b, overlapBox, tolerance) {
+    const onBoth = [];
+    a.bvhcast(b, new THREE.Matrix4(), {
+        intersectsTriangles(first, second) {
+            const edge = new THREE.Line3();
+            if (first.intersectsTriangle(second, edge, true) && edge.distanceSq() > 0) {
+                onBoth.push(edge.start.clone(), edge.end.clone());
             }
-            arr.push(e);
+            return false;
         }
-        const seen = new Set();
-        for (const r of rules) {
-            const ta = String(r.a).toUpperCase();
-            const tb = String(r.b).toUpperCase();
-            const setA = byType.get(ta) || [];
-            const setB = byType.get(tb) || [];
-            for (const a of setA) {
-                for (const b of setB) {
-                    if (a === b) {
-                        continue;
-                    }
-                    const k1 = `${a.modelId}|${a.expressId}|${b.modelId}|${b.expressId}`;
-                    const k2 = `${b.modelId}|${b.expressId}|${a.modelId}|${a.expressId}`;
-                    if (seen.has(k1) || seen.has(k2)) {
-                        continue;
-                    }
-                    seen.add(k1);
-                    pairs.push([a, b]);
+    });
+    const points = [...spread(onBoth, MAX_CONTACT_POINTS), ...verticesInside(b, a, overlapBox), ...verticesInside(a, b, overlapBox)];
+    let best = null;
+    const middle = new THREE.Vector3();
+    const target = {};
+    const most = 0.98 * smallest(overlapBox.getSize(new THREE.Vector3()));
+    for (let i = 0; i < points.length; i++) {
+        for (let j = i; j < points.length; j++) {
+            middle.addVectors(points[i], points[j]).multiplyScalar(0.5);
+            const enough = (best?.size || tolerance) / 2;
+            const depth = [a, b].reduce((least, tree) => (least > enough ? Math.min(least, tree.closestPointToPoint(middle, target, enough).distance) : least), Infinity);
+            if (depth > enough && isInside(a, middle) && isInside(b, middle)) {
+                best = { size: 2 * depth, point: middle.clone() };
+                if (best.size >= most) {
+                    return best;
                 }
             }
         }
-    } else if (opts.pairing === 'sets') {
-        const a = opts.setItems?.a || [];
-        const b = opts.setItems?.b || [];
-        const aKeys = new Set(a.map(it => entityKey(it.modelId, it.expressId)));
-        const bKeys = new Set(b.map(it => entityKey(it.modelId, it.expressId)));
-        const aEntities = entities.filter(e => aKeys.has(entityKey(e.modelId, e.expressId)));
-        const bEntities = entities.filter(e => bKeys.has(entityKey(e.modelId, e.expressId)));
-        const seen = new Set();
-        for (const ea of aEntities) {
-            for (const eb of bEntities) {
-                if (ea === eb) {
-                    continue;
-                }
-                const k1 = `${ea.modelId}|${ea.expressId}|${eb.modelId}|${eb.expressId}`;
-                const k2 = `${eb.modelId}|${eb.expressId}|${ea.modelId}|${ea.expressId}`;
-                if (seen.has(k1) || seen.has(k2)) {
-                    continue;
-                }
-                seen.add(k1);
-                pairs.push([ea, eb]);
-            }
-        }
     }
-    return pairs;
+    return best;
 }
 
-async function ensureMeshBvh(mesh) {
-    if (mesh.geometry.boundsTree) {
-        return;
-    }
-    const bvh = await loadBvh();
-    // Patch THREE prototype if needed — the lib provides install function
-    if (typeof bvh.computeBoundsTree === 'function') {
-        THREE.BufferGeometry.prototype.computeBoundsTree = bvh.computeBoundsTree;
-        THREE.BufferGeometry.prototype.disposeBoundsTree = bvh.disposeBoundsTree;
-        THREE.Mesh.prototype.raycast = bvh.acceleratedRaycast;
-    }
-    mesh.geometry.computeBoundsTree();
-}
+/**
+ * @param {object} viewer - ViewerCore
+ * @param {{
+ *   a?: Array<{modelId, expressId}>, b?: Array<{modelId, expressId}>,   // groups, everything solid by default
+ *   toleranceMm?: number,    // smaller overlaps are ignored
+ *   clearanceMm?: number,    // report also gaps smaller than this
+ *   signal?: AbortSignal,
+ *   onProgress?: (done: number, total: number) => void,
+ * }} [options]
+ * @returns {Promise<{ clashes: Array<{ id: string, type: 'hard'|'clearance'|'duplicate',
+ *   a: {modelId, expressId, ifcType}, b: {modelId, expressId, ifcType},
+ *   overlap: number, distance: number, point: [number, number, number] }>, stats: object }>} sizes in mm, largest overlap first
+ */
+export async function detectClashes(viewer, { a, b, toleranceMm = DEFAULT_TOLERANCE_MM, clearanceMm = 0, signal, onProgress } = {}) {
+    const started = performance.now();
+    const { MeshBVH } = await import('three-mesh-bvh');
+    const elements = collectElements(viewer);
+    const group = items => new Set(items ? items.map(keyOf) : [...elements].filter(([, element]) => !NOT_SOLID.has(element.ifcType)).map(([key]) => key));
+    const [first, second] = [group(a), group(b)];
+    const chosen = [...elements].filter(([key]) => first.has(key) || second.has(key)).map(([, element]) => element);
+    const isPair = (x, y) => (first.has(keyOf(x)) && second.has(keyOf(y))) || (first.has(keyOf(y)) && second.has(keyOf(x)));
+    const tolerance = toleranceMm / MM;
+    const clearance = clearanceMm / MM;
+    const pairs = [...candidatePairs(chosen, isPair, clearance)];
 
-async function meshIntersects(meshA, meshB) {
-    await ensureMeshBvh(meshA);
-    await ensureMeshBvh(meshB);
-    meshA.updateMatrixWorld(true);
-    meshB.updateMatrixWorld(true);
-    // BVH.intersectsBox uses local-space box; transform mesh A's geometry into
-    // mesh B's local space and check intersection.
-    const bvhA = meshA.geometry.boundsTree;
-    // Combined matrix: A_local → B_local
-    const matrix = new THREE.Matrix4()
-        .copy(meshB.matrixWorld).invert().multiply(meshA.matrixWorld);
-    return bvhA.intersectsGeometry(meshB.geometry, matrix);
-}
-
-export async function detectClashes(viewer, opts) {
-    const stats = { entitiesScanned: 0, pairsTested: 0, clashesFound: 0, durationMs: 0 };
-    const t0 = performance.now();
-
-    const method = opts.method || 'bbox';
-    const clashTypes = new Set(opts.clashTypes || ['hard']);
-    const clearanceM = (opts.clearanceMm ?? 0) / (opts.modelUnitsToMm || 1000);
-    const dupTolM = (opts.duplicateToleranceMm ?? 100) / (opts.modelUnitsToMm || 1000);
-
-    const entities = buildEntityList(viewer);
-    stats.entitiesScanned = entities.length;
-    const pairs = buildPairs(entities, opts);
-    stats.pairsTested = pairs.length;
-
+    const treesOf = element => (element.trees ||= element.geometry().map(geometry => new MeshBVH(geometry)));
     const clashes = [];
-    let id = 0;
-    for (const [a, b] of pairs) {
-        const dist = bboxDistance(a.bbox, b.bbox);
-        let isHard = dist === 0 && bboxIntersects(a.bbox, b.bbox);
-        let isClearance = !isHard && dist > 0 && dist <= clearanceM;
-        let isDuplicate = false;
+    const report = (type, x, y, point, sizes) => {
+        const ref = ({ modelId, expressId, ifcType }) => ({ modelId, expressId, ifcType });
+        clashes.push({ id: `clash_${clashes.length + 1}`, type, a: ref(x), b: ref(y), overlap: 0, distance: 0, ...sizes, point: point.toArray() });
+    };
 
-        if (clashTypes.has('duplicate') && a.ifcType === b.ifcType) {
-            const ca = a.bbox.getCenter(new THREE.Vector3());
-            const cb = b.bbox.getCenter(new THREE.Vector3());
-            if (ca.distanceTo(cb) <= dupTolM) {
-                isDuplicate = true;
+    const check = (x, y) => {
+        if (x.ifcType === y.ifcType && sameBox(x.box, y.box, Math.max(tolerance, 1 / MM))) {
+            report('duplicate', x, y, x.box.getCenter(new THREE.Vector3()));
+            return;
+        }
+        const overlapBox = x.box.clone().intersect(y.box);
+        let best = null;
+        if (smallest(overlapOf(x.box, y.box)) > tolerance) {
+            for (const treeX of treesOf(x)) {
+                for (const treeY of treesOf(y)) {
+                    const found = overlapOfSolids(treeX, treeY, overlapBox, tolerance);
+                    best = found && found.size > (best?.size || 0) ? found : best;
+                }
             }
         }
-
-        if (!isHard && !isClearance && !isDuplicate) {
-            continue;
+        if (best && best.size > tolerance) {
+            report('hard', x, y, best.point, { overlap: best.size * MM });
+            return;
         }
-
-        // Mesh narrow-phase for hard: refine bbox-positive into actual triangle test.
-        // Merged-model entries carry no per-element meshes — keep the bbox verdict.
-        if (isHard && method === 'mesh' && a.meshes.length > 0 && b.meshes.length > 0) {
-            let actualHit = false;
-            try {
-                outer: for (const mA of a.meshes) {
-                    for (const mB of b.meshes) {
-                        if (await meshIntersects(mA, mB)) {
-                            actualHit = true; break outer;
-                        }
+        if (clearance > 0) {
+            let gap = null;
+            for (const treeX of treesOf(x)) {
+                for (const treeY of treesOf(y)) {
+                    if (treeX.intersectsGeometry(treeY.geometry, new THREE.Matrix4())) {
+                        return;
+                    }
+                    const near = {};
+                    const found = treeX.closestPointToGeometry(treeY.geometry, new THREE.Matrix4(), near, {}, 0, clearance);
+                    if (found && found.distance <= clearance && !(found.distance >= gap?.distance)) {
+                        gap = { distance: found.distance, point: near.point.clone() };
                     }
                 }
-            } catch (err) {
-                console.warn('Mesh BVH intersection failed:', err);
-                actualHit = true; // fall back to bbox-positive
             }
-            if (!actualHit) {
-                // Bbox said clash but triangles don't actually intersect — possibly
-                // demote to clearance if within range, otherwise drop.
-                const refinedDist = 0; // unknown precise distance; conservatively 0
-                if (clearanceM > 0 && refinedDist <= clearanceM && clashTypes.has('clearance')) {
-                    isHard = false;
-                    isClearance = true;
-                } else {
-                    continue;
-                }
+            if (gap) {
+                report('clearance', x, y, gap.point, { distance: gap.distance * MM });
             }
         }
+    };
 
-        let type, distMm;
-        if (isHard && clashTypes.has('hard')) {
-            type = 'hard'; distMm = 0;
-        } else if (isClearance && clashTypes.has('clearance')) {
-            type = 'clearance'; distMm = dist * (opts.modelUnitsToMm || 1000);
-        } else if (isDuplicate) {
-            type = 'duplicate'; distMm = 0;
-        } else {
-            continue;
+    let paused = performance.now();
+    let done = 0;
+    for (const [x, y] of pairs) {
+        if (signal?.aborted) {
+            break;
         }
-
-        const clashPoint = isHard
-            ? bboxOverlapCenter(a.bbox, b.bbox)
-            : midpointBetweenBoxes(a.bbox, b.bbox);
-
-        clashes.push({
-            id: `clash_${++id}`,
-            type,
-            a: { modelId: a.modelId, expressId: a.expressId, ifcType: a.ifcType },
-            b: { modelId: b.modelId, expressId: b.expressId, ifcType: b.ifcType },
-            distance: distMm,
-            clashPoint,
-        });
+        check(x, y);
+        done++;
+        if (performance.now() - paused > YIELD_AFTER_MS) {
+            onProgress?.(done, pairs.length);
+            await new Promise(resolve => { setTimeout(resolve, 0); });
+            paused = performance.now();
+        }
     }
-    stats.clashesFound = clashes.length;
-    stats.durationMs = Math.round(performance.now() - t0);
-    return { clashes, stats };
+    clashes.sort((x, y) => y.overlap - x.overlap || x.distance - y.distance);
+    return {
+        clashes,
+        stats: { elements: chosen.length, pairs: pairs.length, tested: done, stopped: Boolean(signal?.aborted), durationMs: Math.round(performance.now() - started) }
+    };
 }

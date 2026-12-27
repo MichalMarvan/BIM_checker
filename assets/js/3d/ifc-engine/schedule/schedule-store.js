@@ -1,16 +1,6 @@
 // Phase 6.14.1 — Schedule (4D timeline) persistence.
 //
-// Schedule shape:
-//   {
-//     id, name, createdAt,
-//     projectStart: ISO date string, projectEnd: ISO date,
-//     tasks: [{
-//       id, name, parentId?, start, end,        // ISO date strings
-//       predecessors?: [taskId],                  // for Gantt arrows
-//       entityLinks: [{modelId, expressId}],      // resolved direct links
-//       rules?: [{ ifcType?, propertyMatch? }],   // per-rule auto-link
-//     }],
-//   }
+// The shape of a schedule is described in timeline-engine.js.
 
 const DB_NAME = 'bim_ai_viewer_schedules';
 const DB_VERSION = 1;
@@ -69,7 +59,4 @@ export async function removeSchedule(id) { return tx('readwrite', store => store
 
 export function generateScheduleId() {
   return `sched_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-}
-export function generateTaskId() {
-  return `task_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 4)}`;
 }

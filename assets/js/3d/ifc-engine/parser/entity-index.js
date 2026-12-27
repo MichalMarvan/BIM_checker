@@ -69,6 +69,7 @@ export class EntityIndex {
    */
   constructor(entities) {
     this._guidMap = null;       // Map<guid, expressId>
+    this._sharedGuidIds = [];   // entities whose GUID belongs to a later one as well
     this._guidDuplicates = 0;   // počet přepsání existujícího GUID (poslední vyhrává)
     if (entities instanceof StepByteIndex) {
       entities = new EntityStore(entities);
@@ -102,8 +103,10 @@ export class EntityIndex {
   }
 
   _addGuid(guid, id) {
-    if (this._guidMap.has(guid)) {
+    const previous = this._guidMap.get(guid);
+    if (previous !== undefined) {
       this._guidDuplicates++;
+      this._sharedGuidIds.push(previous);
     }
     this._guidMap.set(guid, id);
   }
@@ -213,17 +216,18 @@ export class EntityIndex {
    * @returns {number} count of dropped entities
    */
   compact() {
-    const keep = new Set(this._byGuid.values());
+    const keep = new Set([...this._byGuid.values(), ...this._sharedGuidIds]);
 
     // Reference closure from alignment entities (params hold #id refs).
     // IFCLINEARPLACEMENT seeds keep IfcAxis2PlacementLinear /
     // IfcPointByDistanceExpression / basis curve alive for post-compact reads.
+    // IFCTASK seeds keep the dates of a schedule (IfcTaskTime has no GUID).
     // `visited` je oddělené od `keep`: root seedy (IfcAlignment má GUID, je
     // v keep od začátku) by jinak walk přeskočil a jejich Representation
     // řetěz (PDS → ShapeRep → GradientCurve) by kompakce zahodila.
     const stack = [];
     for (const t of this.types()) {
-      if (t.startsWith('IFCALIGNMENT') || t === 'IFCLINEARPLACEMENT') {
+      if (t.startsWith('IFCALIGNMENT') || t === 'IFCLINEARPLACEMENT' || t === 'IFCTASK') {
         for (const e of this.byType(t)) {
           stack.push(e.expressId);
         }

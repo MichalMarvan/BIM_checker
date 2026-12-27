@@ -13,7 +13,7 @@ import { detectProductTypes } from '../parser/product-detect.js';
 import { extractFeatureEdges } from '../geometry/mesh-types.js';
 import { HIDDEN_PRODUCT_TYPES } from '../constants.js';
 import { selectAt, isPickable, isClippedOut } from './selection.js';
-import { buildMergedModel, extractElementGeometry, resolveMergedFace } from './merged-model.js';
+import { rowsOfElement, buildMergedModel, extractElementGeometry, resolveMergedFace } from './merged-model.js';
 import { alignmentToScene, bboxFromPoints } from './points-bbox.js';
 import { selectionBox } from './selection-box.js';
 import { worldToIfcFrame } from '../coords/federation.js';
@@ -175,6 +175,25 @@ const IFC_TYPE_COLORS = {
   IFCRAMPFLIGHT:          0xf59e0b,
 };
 const DEFAULT_COLOR = 0x9ca3af;
+
+// Bigger selections are only tinted; an outline and a ghost of every element would be too slow.
+const DETAILED_SELECTION = 300;
+
+/** Plain white surface, so that only the edges make the drawing. Undone by paper = false. */
+function setPaperLook(material, paper) {
+  const before = material.userData.beforePaper;
+  if (paper && !before) {
+    material.userData.beforePaper = { color: material.color.getHex(), vertexColors: material.vertexColors };
+    material.color.setHex(0xffffff);
+    material.vertexColors = false;
+    material.emissive?.setHex(0xffffff);
+  } else if (!paper && before) {
+    material.color.setHex(before.color);
+    material.vertexColors = before.vertexColors;
+    material.emissive?.setHex(0x000000);
+    delete material.userData.beforePaper;
+  }
+}
 
 const DEFAULT_MATERIAL = new THREE.MeshStandardMaterial({
   color: DEFAULT_COLOR,
@@ -451,8 +470,6 @@ export class ViewerCore {
     // Set idček měření, která už jsou v MeasureVisuals (reconcile stav).
     this._syncedMeasureIds = new Set();
     this._pinVisuals = null;
-    this._pinIdCounter = 0;
-    this._pins = new Map(); // id → pin spec
     this._walkMode = null;
     // Phase 6.15 — basemap (lazy)
     this._basemap = null;
@@ -496,6 +513,7 @@ export class ViewerCore {
       _downPos = { x: e.clientX, y: e.clientY };
     });
     canvas.addEventListener('click', (event) => {
+      if (this.isWalking()) return;
       if (_downPos) {
         const dx = event.clientX - _downPos.x;
         const dy = event.clientY - _downPos.y;
@@ -509,6 +527,7 @@ export class ViewerCore {
 
     // Dblclick handler — fokus kamery + emits 'entityDoubleClicked' (Spec sekce 6)
     canvas.addEventListener('dblclick', (event) => {
+      if (this.isWalking()) return;
       const hit = this.selectAt(event.clientX, event.clientY);
       if (hit) {
         this.focusEntity(hit.modelId, hit.expressId);
@@ -1850,8 +1869,7 @@ export class ViewerCore {
         if (!m._highlightedIds) m._highlightedIds = new Map();
         tint.set(item.color ?? defaultColor);
         const expressId = Number(item.expressId);
-        for (const row of m.mergedTable) {
-          if (row.expressId !== expressId) continue;
+        for (const row of rowsOfElement(m.mergedTable, expressId)) {
           for (let i = row.vertStart; i < row.vertStart + row.vertCount; i++) {
             colorAttr.array[i * 3] = tint.r;
             colorAttr.array[i * 3 + 1] = tint.g;
@@ -1948,7 +1966,7 @@ export class ViewerCore {
           this._hoveredOverlay = null;
         }
         const overlay = this._buildMergedOverlay(m, Number(it.expressId), SELECT_COLOR,
-          { ghost: true, edgeColor: SELECT_EDGE_COLOR });
+          arr.length > DETAILED_SELECTION ? {} : { ghost: true, edgeColor: SELECT_EDGE_COLOR });
         this._selected.set(key, { mesh: null, ifcType: info.ifcType, overlay });
         continue;
       }
@@ -2101,15 +2119,13 @@ export class ViewerCore {
     if (!attr) return;
     const a = Math.max(0, Math.min(1, alpha));
     const hide = 1 - a;
-    for (const row of m.mergedTable) {
-      if (row.expressId !== expressId) continue;
+    for (const row of rowsOfElement(m.mergedTable, expressId)) {
       attr.array.fill(hide, row.vertStart, row.vertStart + row.vertCount);
     }
     attr.needsUpdate = true;
     const edgeAttr = this._mergedEdgeAttr(m);
     if (edgeAttr) {
-      for (const row of m.mergedEdgesTable) {
-        if (row.expressId !== expressId) continue;
+      for (const row of rowsOfElement(m.mergedEdgesTable, expressId)) {
         edgeAttr.array.fill(hide, row.vertStart, row.vertStart + row.vertCount);
       }
       edgeAttr.needsUpdate = true;
@@ -2207,6 +2223,19 @@ export class ViewerCore {
     return m._elemBoxes || new Map();
   }
 
+  /** @returns {Map<number, THREE.Box3>} boxes of the drawn elements by expressId */
+  elementBoxes(modelId) {
+    const m = this._models.get(modelId);
+    if (!m) return new Map();
+    if (m.merged) return this._mergedElementBoxes(m);
+    const boxes = new Map();
+    for (const mesh of m.meshes) {
+      const { expressId } = mesh.userData;
+      boxes.set(expressId, (boxes.get(expressId) || new THREE.Box3()).expandByObject(mesh));
+    }
+    return boxes;
+  }
+
   /** Any fractional fade active → the merged material needs blending. */
   _mergedNeedsBlend(m) {
     if (!m.elementAlpha) return false;
@@ -2231,6 +2260,21 @@ export class ViewerCore {
       if (mesh) mesh.visible = false;
     }
     if (mergedTouched) this._applyDisplayMode();
+  }
+
+  /** Make given entities fully visible again. */
+  showEntities(items) {
+    this.setEntityOpacity(items, 1);
+    for (const it of items) {
+      const mesh = this._findMesh(it.modelId, it.expressId);
+      if (mesh && !this._models.get(it.modelId).merged) mesh.visible = true;
+    }
+  }
+
+  /** Does the element have a shape in the scene (even if hidden now)? */
+  hasElement(modelId, expressId) {
+    const m = this._models.get(modelId);
+    return Boolean(m?.merged ? m.elementInfo?.has(Number(expressId)) : m && this._findMesh(modelId, expressId));
   }
 
   /** Hide everything except the given entities (isolate mode). */
@@ -2400,11 +2444,11 @@ export class ViewerCore {
         // Compute mode-driven opacity baseline
         let modeAlpha = 1;
         let modeWireframe = false;
-        let modeVisible = true;
+        let paper = false;
         if (mode === 'xray') {
           if (!isHighlighted) modeAlpha = 0.15;
         } else if (mode === 'hidden-line') {
-          modeVisible = false;
+          paper = true;
         } else if (mode === 'wireframe') {
           modeWireframe = true;
         } else if (mode === 'transparent') {
@@ -2418,7 +2462,7 @@ export class ViewerCore {
           : modeAlpha;
 
         mat.wireframe = modeWireframe;
-        mat.visible = modeVisible;
+        setPaperLook(mat, paper);
         mat.transparent = finalAlpha < 1 || mergedBlend;
         mat.opacity = finalAlpha;
         // mergedBlend alone keeps depthWrite on — fade applies per element in
@@ -3490,68 +3534,7 @@ export class ViewerCore {
   applyFederationOffset(modelId, offset) {
     const m = this._models.get(modelId);
     if (!m) return;
-    // Reset matrix mode if previously set by applyGeorefTransform
-    if (!m.group.matrixAutoUpdate) {
-      m.group.matrixAutoUpdate = true;
-      m.group.rotation.set(-Math.PI / 2, 0, 0);
-      m.group.scale.set(1, 1, 1);
-    }
     m.group.position.set(offset[0], offset[1], offset[2]);
-  }
-
-  /**
-   * Phase 6.9.2 — Apply IFC MapConversion to position model in real-world
-   * coords. The transform built in IFC frame is:
-   *   T(eastings, northings, height) · Rz(rotationDeg) · S(scale)
-   * Then the false origin is subtracted (in IFC frame) to keep coords near
-   * 0 for WebGL float precision. Finally, premultiplied by the IFC→Three
-   * Y-up rotation that the model group normally has.
-   *
-   * @param {string} modelId
-   * @param {{eastings, northings, orthogonalHeight, rotationDeg, scale}} mc
-   * @param {[number,number,number]|null} falseOrigin — subtracted in IFC frame
-   */
-  applyGeorefTransform(modelId, mc, falseOrigin) {
-    const m = this._models.get(modelId);
-    if (!m || !mc) return;
-    const E = mc.eastings || 0;
-    const N = mc.northings || 0;
-    const H = mc.orthogonalHeight || 0;
-    const rot = (mc.rotationDeg || 0) * Math.PI / 180;
-    const s = mc.scale || 1;
-
-    // M = T · Rz · S in IFC frame
-    const mat = new THREE.Matrix4().makeRotationZ(rot);
-    mat.scale(new THREE.Vector3(s, s, s));
-    mat.setPosition(E, N, H);
-
-    // Subtract false origin (in IFC frame)
-    if (falseOrigin) {
-      const T = new THREE.Matrix4().makeTranslation(
-        -(falseOrigin[0] || 0), -(falseOrigin[1] || 0), -(falseOrigin[2] || 0)
-      );
-      mat.premultiply(T);
-    }
-
-    // IFC Z-up → Three.js Y-up rotation (the rotation normally applied as
-    // group.rotation.x = -π/2)
-    const ifcToThree = new THREE.Matrix4().makeRotationX(-Math.PI / 2);
-    mat.premultiply(ifcToThree);
-
-    m.group.matrixAutoUpdate = false;
-    m.group.matrix.copy(mat);
-    m.group.matrixWorldNeedsUpdate = true;
-  }
-
-  /** Revert group matrix back to default IFC→Three rotation + zero offset. */
-  resetGroupTransform(modelId) {
-    const m = this._models.get(modelId);
-    if (!m) return;
-    m.group.matrixAutoUpdate = true;
-    m.group.position.set(0, 0, 0);
-    m.group.rotation.set(-Math.PI / 2, 0, 0);
-    m.group.scale.set(1, 1, 1);
-    m.group.updateMatrix();
   }
 
   // -------------------- Screenshot (Phase 6.5.2) --------------------
@@ -3562,7 +3545,7 @@ export class ViewerCore {
 
   /** Phase 6.7 — clash detection. */
   detectClashes(opts) {
-    return _detectClashes(this, opts || {});
+    return _detectClashes(this, opts);
   }
 
   // -------------------- Alignments (Phase 6.8.2) --------------------
@@ -3968,14 +3951,13 @@ export class ViewerCore {
 
   // -------------------- Walk mode (Phase 6.5.1) --------------------
 
-  _ensureWalkMode() {
+  startWalk(point, opts) {
     if (!this._walkMode) this._walkMode = new WalkMode(this);
+    this._walkMode.start(point, opts);
   }
 
-  startWalk(opts = {}) {
-    this._ensureWalkMode();
-    if (typeof opts.gravity === 'boolean') this._walkMode.setGravityEnabled(opts.gravity);
-    this._walkMode.start();
+  walkPress(direction, down) {
+    this._walkMode?.press(direction, down);
   }
 
   stopWalk() {
@@ -3986,55 +3968,20 @@ export class ViewerCore {
     return !!this._walkMode?.isActive();
   }
 
-  // -------------------- Pins (Phase 6.4.1) --------------------
+  // -------------------- Pins of issues --------------------
 
-  _ensurePinVisuals() {
-    if (!this._pinVisuals) this._pinVisuals = new PinVisuals(this);
-  }
-
-  /**
-   * Add a pin to the scene.
-   * @param {{
-   *   id?: string, type: 'point'|'line'|'bbox'|'entity',
-   *   color?: number, label?: string,
-   *   point?: [x,y,z], from?: [x,y,z], to?: [x,y,z],
-   *   min?: [x,y,z], max?: [x,y,z],
-   *   modelId?: string, expressId?: number,
-   * }} spec
-   * @returns {string} pin id
-   */
-  addPin(spec) {
-    this._ensurePinVisuals();
-    const id = spec.id || `pin_${++this._pinIdCounter}`;
-    const pin = { ...spec, id };
-    this._pins.set(id, pin);
+  /** @param {{ id: string, point: [number,number,number], color: number, label: string }} pin */
+  addPin(pin) {
+    if (!this._pinVisuals) this._pinVisuals = new PinVisuals(this._scene);
     this._pinVisuals.addPin(pin);
-    return id;
-  }
-
-  updatePin(id, opts) {
-    const existing = this._pins.get(id);
-    if (!existing) return;
-    const merged = { ...existing, ...opts, id };
-    this._pins.set(id, merged);
-    this._pinVisuals.addPin(merged); // re-creates the node
-  }
-
-  removePin(id) {
-    if (!this._pinVisuals) return;
-    this._pins.delete(id);
-    this._pinVisuals.removePin(id);
   }
 
   clearPins() {
-    if (!this._pinVisuals) return;
-    this._pins.clear();
-    this._pinVisuals.clear();
+    this._pinVisuals?.clear();
   }
 
-  /** @returns {Array<pinSpec>} */
-  getPins() {
-    return [...this._pins.values()];
+  pinAt(clientX, clientY) {
+    return this._pinVisuals?.pinAt(this._camera, this._canvas, clientX, clientY) ?? null;
   }
 
   // -------------------- Computed quantities (Phase 6.3.2) --------------------

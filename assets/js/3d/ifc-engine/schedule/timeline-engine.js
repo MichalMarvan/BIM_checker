@@ -1,75 +1,74 @@
-// Phase 6.14.1 — Timeline status calculation + entity↔task resolution.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Michal Marvan
+// Construction progress: which elements belong to a task and what state they are in on a given day.
 //
-// Per entity at a given date, status is the highest of any task it's bound to:
-//   not-started < in-progress < completed
-//
-// "Highest" because if entity is in 2 tasks (e.g. concrete pour + finishing),
-// the more advanced state wins for visual clarity.
+// Schedule: { id, name, createdAt, tasks: [{ id, name, start, end, elements }] }, days as YYYY-MM-DD.
+// `elements` are texts that stay valid after the model is loaded again: an IFC GUID, a type (IfcWall)
+// or a storey (storey:1NP).
 
-export const STATUS_NOT_STARTED = 'not-started';
-export const STATUS_IN_PROGRESS = 'in-progress';
-export const STATUS_COMPLETED = 'completed';
+import { foldText } from '../fold-text.js';
 
-const STATUS_RANK = {
-  [STATUS_NOT_STARTED]: 0,
-  [STATUS_IN_PROGRESS]: 1,
-  [STATUS_COMPLETED]: 2,
-};
+export const NOT_STARTED = 'not-started';
+export const IN_PROGRESS = 'in-progress';
+export const COMPLETED = 'completed';
+const ORDER = [NOT_STARTED, IN_PROGRESS, COMPLETED];
+const STOREY = 'storey:';
 
-/** Status of a single task at given date string (YYYY-MM-DD). */
-export function taskStatusAt(task, dateStr) {
-  if (!task || !dateStr) return STATUS_NOT_STARTED;
-  if (dateStr < task.start) return STATUS_NOT_STARTED;
-  if (dateStr >= task.end) return STATUS_COMPLETED;
-  return STATUS_IN_PROGRESS;
+export const storeyRule = name => `${STOREY}${name}`;
+
+/** State of a task on a day; both the first and the last day are working days. */
+export function taskStatusAt(task, day) {
+    if (day < task.start) {
+        return NOT_STARTED;
+    }
+    return day > task.end ? COMPLETED : IN_PROGRESS;
 }
 
 /**
- * Build entity → status map at given date.
- * @param {Schedule} schedule
- * @param {string} dateStr — YYYY-MM-DD
- * @returns {Map<string, string>} key = `${modelId}|${expressId}` → status
+ * Elements of every task in the loaded models.
+ * @returns {Array<Array<{modelId: string, expressId: number}>>} in the order of tasks
  */
-export function computeEntityStatusMap(schedule, dateStr) {
-  const map = new Map();
-  if (!schedule || !schedule.tasks) return map;
-  for (const task of schedule.tasks) {
-    const status = taskStatusAt(task, dateStr);
-    for (const link of task.entityLinks || []) {
-      const key = `${link.modelId}|${link.expressId}`;
-      const existing = map.get(key);
-      if (!existing || STATUS_RANK[status] > STATUS_RANK[existing]) {
-        map.set(key, status);
-      }
+export function resolveElements(engine, { tasks }) {
+    const items = engine.search({ drawn: true, limit: Number.MAX_SAFE_INTEGER });
+    const storeys = engine.storeyNames();
+    const groups = new Map();
+    const put = (key, item) => {
+        if (!groups.has(key)) {
+            groups.set(key, []);
+        }
+        groups.get(key).push(item);
+    };
+    for (const { modelId, expressId, ifcType, guid } of items) {
+        const item = { modelId, expressId };
+        put(guid, item);
+        put(ifcType, item);
+        const storey = storeys.get(`${modelId}|${expressId}`);
+        if (storey) {
+            put(STOREY + foldText(storey), item);
+        }
     }
-  }
-  return map;
+    const find = rule => groups.get(rule)
+        || groups.get(rule.toLowerCase().startsWith(STOREY) ? STOREY + foldText(rule.slice(STOREY.length)) : rule.toUpperCase())
+        || [];
+    return tasks.map(task => [...new Set((task.elements || []).flatMap(find))]);
 }
 
-/** Resolve rule-based links (per IFC type, property match) at engine-call time. */
-export function resolveRuleLinks(task, engine) {
-  const out = [...(task.entityLinks || [])];
-  if (!task.rules) return out;
-  for (const rule of task.rules) {
-    const hits = engine.search({
-      type: rule.ifcType,
-      psetFilters: rule.propertyMatch ? [{
-        pset: rule.propertyMatch.pset,
-        property: rule.propertyMatch.property,
-        op: 'eq',
-        value: rule.propertyMatch.value,
-      }] : undefined,
+/**
+ * The most advanced state of every element with a task.
+ * @param {Array<Array<{modelId, expressId}>>} elements - from resolveElements()
+ * @returns {Map<string, { item: object, status: string }>} by 'modelId|expressId'
+ */
+export function statusOfElements({ tasks }, elements, day) {
+    const states = new Map();
+    tasks.forEach((task, i) => {
+        const status = taskStatusAt(task, day);
+        for (const item of elements[i]) {
+            const key = `${item.modelId}|${item.expressId}`;
+            const known = states.get(key);
+            if (!known || ORDER.indexOf(status) > ORDER.indexOf(known.status)) {
+                states.set(key, { item, status });
+            }
+        }
     });
-    for (const h of hits) {
-      out.push({ modelId: h.modelId, expressId: h.expressId });
-    }
-  }
-  return out;
+    return states;
 }
-
-/** Status colors as hex ints for engine.highlight per-item. */
-export const STATUS_COLORS = {
-  [STATUS_NOT_STARTED]: 0x6b7280,    // gray — not yet built
-  [STATUS_IN_PROGRESS]: 0xfacc15,    // yellow — under construction
-  [STATUS_COMPLETED]: 0x10b981,      // green — done
-};

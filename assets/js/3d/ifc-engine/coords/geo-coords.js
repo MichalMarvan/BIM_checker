@@ -88,9 +88,17 @@ function extractMapConversion(entityIndex) {
   return { eastings, northings, orthogonalHeight, scale, rotationDeg };
 }
 
+const PREFIXES = { KILO: 1000, DECI: 0.1, CENTI: 0.01, MILLI: 0.001 };
+
+/** Metres in an IfcSIUnit, null when there is none. */
+function metresInUnit(unit) {
+  if (unit?.type !== 'IFCSIUNIT') return null;
+  return PREFIXES[/\.(KILO|DECI|CENTI|MILLI)\./.exec(unit.params)?.[1]] || 1;
+}
+
 /**
  * Extract IfcProjectedCRS (parts[0]=Name, [2]=GeodeticDatum, [3]=VerticalDatum,
- * [4]=MapProjection, [5]=MapZone).
+ * [4]=MapProjection, [5]=MapZone, [6]=MapUnit).
  */
 function extractProjectedCRS(entityIndex) {
   const crs = entityIndex.byType('IfcProjectedCRS');
@@ -103,6 +111,7 @@ function extractProjectedCRS(entityIndex) {
     verticalDatum: unquoteString(parts[3]),
     projection: unquoteString(parts[4]),
     zone: unquoteString(parts[5]),
+    unitScale: metresInUnit(entityIndex.byExpressId(parseRef(parts[6]))),
   };
 }
 

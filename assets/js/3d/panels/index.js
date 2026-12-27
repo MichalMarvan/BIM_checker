@@ -10,7 +10,6 @@ const PANELS = {
   // Tools that bind to interactions on the canvas — they expose a button
   // in the toolbar but don't show a side panel; they just toggle a mode.
   select:        { mode: true },
-  orbit:         { mode: true },
 
   // Tools that open a right-hand panel
   search:        { loader: () => import('./search-panel.js') },
@@ -21,7 +20,6 @@ const PANELS = {
   sets:          { loader: () => import('./selection-sets-panel.js') },
   schedule:      { loader: () => import('./schedule-panel.js') },
   viewpoints:    { loader: () => import('./viewpoints-panel.js') },
-  pins:          { loader: () => import('./pins-panel.js') },
   issues:        { loader: () => import('./issues-panel.js') },
   screenshot:    { loader: () => import('./screenshot-panel.js') },
   pdf:           { loader: () => import('./pdf-panel.js') },
@@ -29,7 +27,6 @@ const PANELS = {
   clash:         { loader: () => import('./clash-panel.js') },
   alignment:     { loader: () => import('./alignment-panel.js') },
   diff:          { loader: () => import('./diff-panel.js') },
-  ask:           { loader: () => import('./ask-panel.js') },
   timeline:      { loader: () => import('./timeline-panel.js') },
   'three-tiles': { loader: () => import('./three-tiles-panel.js') },
   display:       { loader: () => import('./display-panel.js') },

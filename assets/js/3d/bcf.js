@@ -27,12 +27,13 @@ function dateTime(value) {
 
 /**
  * @param {object} issue - guid, title, description, priority, status, assignee, author, created,
- *   comments [{guid, text, author, date}], camera (see cameraToIfc), components [IfcGloballyUniqueId]
+ *   comments [{guid, text, author, date}], camera (see cameraToIfc), components [IfcGloballyUniqueId],
+ *   snapshotFile name of a picture in the topic folder
  * @returns {{markup: string, viewpoint: string|null}} contents of markup.bcf and VIEWPOINT_FILE
  */
 export function writeTopic(issue) {
     const components = (issue.components || []).filter(guid => IFC_GUID.test(guid));
-    const viewpointGuid = issue.camera || components.length ? issue.viewpointGuid || crypto.randomUUID() : null;
+    const viewpointGuid = issue.camera || components.length || issue.snapshotFile ? issue.viewpointGuid || crypto.randomUUID() : null;
     const comments = (issue.comments || []).map(comment => `<Comment Guid="${escape(comment.guid || crypto.randomUUID())}">`
         + element('Date', dateTime(comment.date || issue.created))
         + element('Author', comment.author || DEFAULT_AUTHOR)
@@ -49,7 +50,7 @@ export function writeTopic(issue) {
         + optional('AssignedTo', issue.assignee)
         + optional('Description', issue.description)
         + `</Topic>${comments.join('')}`
-        + (viewpointGuid ? `<Viewpoints Guid="${viewpointGuid}">${element('Viewpoint', VIEWPOINT_FILE)}</Viewpoints>` : '')
+        + (viewpointGuid ? `<Viewpoints Guid="${viewpointGuid}">${element('Viewpoint', VIEWPOINT_FILE)}${optional('Snapshot', issue.snapshotFile)}</Viewpoints>` : '')
         + '</Markup>';
     return { markup, viewpoint: viewpointGuid ? writeViewpoint(viewpointGuid, issue.camera, components) : null };
 }
@@ -100,6 +101,10 @@ export function readTopic(markup, readFile) {
         }))
     };
     const reference = Array.from(doc.documentElement.children).find(child => child.localName === 'Viewpoints');
+    const snapshotFile = childText(reference, 'Snapshot');
+    if (snapshotFile) {
+        issue.snapshotFile = snapshotFile;
+    }
     const viewpoint = reference && readFile(childText(reference, 'Viewpoint') || VIEWPOINT_FILE);
     if (viewpoint) {
         Object.assign(issue, { viewpointGuid: reference.getAttribute('Guid') }, readViewpoint(viewpoint));
@@ -133,7 +138,7 @@ const dot = (a, b) => a.reduce((sum, value, i) => sum + value * b[i], 0);
 const normalize = a => a.map(value => value / (Math.sqrt(dot(a, a)) || 1));
 
 /** Scene to IFC transformation of the loaded models as origin and axes; null without a model. */
-function ifcFrame(engine) {
+export function sceneFrame(engine) {
     const modelId = engine.getModels?.()[0]?.modelId;
     const toIfc = point => (modelId === undefined ? null : engine.worldToIfcCoords?.(modelId, point));
     const origin = toIfc([0, 0, 0]);
@@ -151,7 +156,7 @@ function ifcFrame(engine) {
 
 /** engine.getCameraState() in IFC coordinates, null when no model gives them a meaning. */
 export function cameraToIfc(engine, state) {
-    const frame = state && ifcFrame(engine);
+    const frame = state && sceneFrame(engine);
     if (!frame) {
         return null;
     }
@@ -169,7 +174,7 @@ export function cameraToIfc(engine, state) {
 
 /** Reverse of cameraToIfc(), for engine.setCameraState(). */
 export function cameraToScene(engine, camera) {
-    const frame = camera && ifcFrame(engine);
+    const frame = camera && sceneFrame(engine);
     if (!frame) {
         return null;
     }
