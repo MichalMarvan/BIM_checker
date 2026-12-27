@@ -520,7 +520,8 @@ Cíl: viewer a parser správně podle buildingSMART; postup = validace → viewe
 - [x] Spline plochy a dutiny v advanced brep, sklon přírub, složené profily v rotačních tělesech; pipeline v13 (2026-12-27)
 - [x] Strop 512 MiB odstraněn ve validátoru, IFC tabulce a exportu; ověřeno souborem 703 MB (2026-12-27)
 - [x] Prvky delší než 1 km se už nezahazují (skrytá tělesa silnic v 5 reálných modelech), tenké liniové stavby jsou vidět i v celkovém pohledu (2026-12-27)
-- [ ] Ověřit plynulost na skutečné grafické kartě
+- [x] Ověřit plynulost na skutečné grafické kartě — 27. 12. 2026, ThinkPad, Intel UHD (CometLake GT2), 1920×1032, otáčení myší: D214_SO112201 36 FPS, D218_SO125008 40 FPS, D214_SO112402 33 FPS, D218_SO115005 (231 MB) 35 FPS. Displej s pixelRatio 2 neměřen.
+- [ ] Zrychlit otáčení: SSAO stojí 12–14 ms z 24–28 ms na snímek (bez něj 11–16 ms); vypínat ho při pohybu kamery
 - [ ] Zbývá: ADD2 EXPRESS pro IFC4X3
 
 Branch: 3d-viewer-integration

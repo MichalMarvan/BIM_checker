@@ -160,22 +160,15 @@ async function runTests() {
         console.log('Clicking run tests button...');
         await page.click('.btn-primary');
 
-        // Wait for tests to complete (look for results)
+        // Wait for tests to complete
         console.log('Running tests...\n');
 
         await page.waitForFunction(
-            () => {
-                const totalEl = document.getElementById('totalTests');
-                const total = parseInt(totalEl?.textContent || '0');
-                // Wait until tests have run (total > 0) and progress is complete
-                const progressFill = document.getElementById('progressFill');
-                const progress = progressFill?.style.width;
-                return total > 0 && progress === '100%';
-            },
+            // The page resets its progress bar right after the last test, so the
+            // bar may never be seen at 100 %. The end time stays.
+            () => window.testRunner.results.total > 0 && Boolean(window.testRunner.results.endTime),
             { timeout: 300000 }
         );
-        // The progress callback reaches 100% just before the final DOM render.
-        await new Promise(resolve => setTimeout(resolve, 100));
 
         // Get results
         const results = await page.evaluate(() => {
