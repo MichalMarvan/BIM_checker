@@ -30,6 +30,7 @@ function renderToCanvas(viewer, scale) {
         if (scale !== 1) {
             resize(1, scale);
         }
+        viewer._setDrawingQuality?.();
         (pipeline || renderer).render(scene, camera);
         const copy = document.createElement('canvas');
         copy.width = renderer.domElement.width;

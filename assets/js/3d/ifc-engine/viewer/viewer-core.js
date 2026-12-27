@@ -7,6 +7,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { PostPipeline } from './post/pipeline.js';
 import { EdgesPass } from './post/edges-pass.js';
 import { SSAOPass } from './post/ssao-pass.js';
+import { MotionQuality } from './motion-quality.js';
 import { buildEntityGeometry } from '../geometry/geometry-core.js';
 import { buildGeometryParallel, canBuildInWorkers, GEOMETRY_WORKERS_MIN_PRODUCTS } from './geometry-worker-pool.js';
 import { detectProductTypes } from '../parser/product-detect.js';
@@ -395,6 +396,7 @@ export class ViewerCore {
     this._pipeline.addPass(this._ssaoPass);
     this._edgesPass = new EdgesPass(this._pipeline, this._camera);
     this._pipeline.addPass(this._edgesPass);
+    this._motionQuality = new MotionQuality(this._renderer.getPixelRatio());
     // Keep tone mapping linear so per-IFC-type and IfcStyledItem colors
     // render at their authored saturation. ACES Filmic compresses highlights
     // and desaturates — looks great for cinematic content but turns BIM
@@ -597,10 +599,26 @@ export class ViewerCore {
       this._sectionVisuals?.updateHandleScale(this._camera, this._canvas.clientHeight);
       // Screen-constant velikost markerů měření (levné, guard na null).
       this._measureVisuals?.updateScreenScale(this._camera, this._canvas.clientHeight);
+      this._setDrawingQuality(this._motionQuality.frame(performance.now(), this._cameraMoved()));
       this._pipeline.render(this._scene, this._camera);
       this._raf = requestAnimationFrame(render);
     };
     render();
+  }
+
+  /** Does the camera look elsewhere than when this was last asked? */
+  _cameraMoved() {
+    this._camera.updateMatrixWorld();
+    const view = [...this._camera.matrixWorld.elements, ...this._camera.projectionMatrix.elements];
+    const last = this._lastView;
+    this._lastView = view;
+    return !last || view.some((x, i) => Math.abs(x - last[i]) > 1e-7 * Math.max(1, Math.abs(x)));
+  }
+
+  /** What the picture may leave out — see MotionQuality; without arguments nothing. */
+  _setDrawingQuality({ ssao = true, scale = 1 } = {}) {
+    this._ssaoPass.suspended = !ssao;
+    this._pipeline.setRenderScale(scale);
   }
 
   /**
@@ -1338,6 +1356,7 @@ export class ViewerCore {
     // transforms instead of identity-matrix garbage for the just-added meshes.
     this._scene.updateMatrixWorld(true);
     this._sceneBbox = allMeshes.length > 0 ? computeRobustBbox(allMeshes) : null;
+    this._motionQuality.reset();
   }
 
   /**

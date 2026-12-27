@@ -156,6 +156,10 @@ const COMPOSITE_FRAG = /* glsl */`
   void main() {
     vec3 sceneCol = texture2D(tDiffuse, vUv).rgb;
     float dC = texture2D(tDepth, vUv).x;
+    if (dC >= 0.99995) {
+      gl_FragColor = vec4(sceneCol, 1.0);   // sky/background — nothing to darken
+      return;
+    }
 
     // 6×6 depth-aware box average — discards samples whose depth disagrees
     // with the centre by more than the threshold. Cheap proxy for bilateral

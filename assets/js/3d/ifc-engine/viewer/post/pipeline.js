@@ -21,11 +21,17 @@ import * as THREE from 'three';
 import { getFullscreenTriangleGeometry } from './fullscreen-triangle.js';
 import { createNormalMaterial } from './normal-material.js';
 
+/** `enabled` is the setting of the viewer, `suspended` a pause while the camera moves. */
+const isActive = pass => pass.enabled !== false && !pass.suspended;
+
 export class PostPipeline {
   constructor(renderer, width, height) {
     this._renderer = renderer;
     this._width = Math.max(1, width | 0);
     this._height = Math.max(1, height | 0);
+    this._fullWidth = this._width;
+    this._fullHeight = this._height;
+    this._renderScale = 1;
     this._passes = [];
 
     // Multisampled scene RT — `samples: 4` gives hardware MSAA on the RT
@@ -140,7 +146,7 @@ export class PostPipeline {
     //    renderer's global clippingPlanes is empty — we must pass the section
     //    planes here or the normal buffer keeps cut-away geometry and the
     //    edges pass ghosts its outlines onto whatever is behind.
-    const needsNormals = this._passes.some(p => p && p.needsNormals);
+    const needsNormals = this._passes.some(p => p.needsNormals && isActive(p));
     if (needsNormals) {
       this._ensureNormalRT();
       this._ensureNormalMaterial(this._clipPlanes);
@@ -173,7 +179,7 @@ export class PostPipeline {
     const depthTex = this._sceneRT.depthTexture;
     const size = { width: this._width, height: this._height };
     for (const pass of this._passes) {
-      if (pass.enabled === false) continue;
+      if (!isActive(pass)) continue;
       const out = pass.render(renderer, inputTex, depthTex, size, this);
       if (out) inputTex = out;
     }
@@ -221,8 +227,21 @@ export class PostPipeline {
   getNormalTexture() { return this._normalRT ? this._normalRT.texture : null; }
 
   resize(width, height) {
-    const w = Math.max(1, width | 0);
-    const h = Math.max(1, height | 0);
+    this._fullWidth = Math.max(1, width | 0);
+    this._fullHeight = Math.max(1, height | 0);
+    this._applySize();
+  }
+
+  /** Draw into fewer pixels than the canvas has; the final blit enlarges the picture. */
+  setRenderScale(scale) {
+    if (scale === this._renderScale) return;
+    this._renderScale = scale;
+    this._applySize();
+  }
+
+  _applySize() {
+    const w = Math.max(1, Math.round(this._fullWidth * this._renderScale));
+    const h = Math.max(1, Math.round(this._fullHeight * this._renderScale));
     if (w === this._width && h === this._height) return;
     this._width = w;
     this._height = h;

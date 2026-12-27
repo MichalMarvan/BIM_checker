@@ -24,6 +24,7 @@ All notable changes to this project will be documented in this file.
 - **3D viewer:** solids with free-form (spline) surfaces and inner voids, sloped flanges of rolled profiles, tapered solids and composite profiles in revolved solids are drawn in their real shape
 - **3D viewer:** Czech names in schedules from Primavera and Excel are readable; tasks that end before they start are left out
 - **3D viewer:** elements longer than 1 km (road and railway bodies, terrain) are no longer left out, and thin linear structures stay visible when the whole model is in view
+- **3D viewer:** turning the model is smoother on weaker graphics cards: when the card cannot keep up, shading of corners and then resolution are reduced while the camera moves; a still picture keeps the full quality
 - A file that the browser could not store is no longer listed as saved
 
 ### Added
