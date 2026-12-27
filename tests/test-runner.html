@@ -378,11 +378,10 @@
     (function() {
         // Create hidden stub elements for all IDs referenced at top level of viewer-init.js
         var ids = [
-            'uploadArea','fileInput','columnManagerBtn','columnManager','applyColumnsBtn',
-            'selectAllBtn','deselectAllColumnsBtn','searchInput','entityFilter','fileFilter',
-            'clearFiltersBtn','exportBtn','firstPageBtn','prevPageBtn','nextPageBtn',
-            'lastPageBtn','goToPageBtn','pageInput','pageSizeSelect','pageSizeSelectTop',
-            'toggleEditModeBtn','editPanel','selectAllVisibleBtn','selectAllPagesBtn',
+            'uploadArea','fileInput','columnManagerBtn','filesBtn',
+            'searchInput',
+            'clearFiltersBtn','exportBtn',
+            'editPanel',
             'deselectAllBtn','bulkEditBtn','bulkEditCount','bulkEditModal','bulkPsetName',
             'bulkPropName','bulkValue','addPsetBtn','addPsetCount','addPsetModal',
             'newPsetName','newPropertyName','newPropName','newPropValue','currentValuesList',
@@ -402,7 +401,7 @@
             }
         });
         // Replace div stubs with select elements where needed
-        ['pageSizeSelect','pageSizeSelectTop','entityFilter','fileFilter','bulkPsetName',
+        ['bulkPsetName',
          'bulkPropName','renamePropPsetName'].forEach(function(id) {
             var el = document.getElementById(id);
             if (el && el.tagName !== 'SELECT') {
@@ -415,10 +414,8 @@
         // Stub ViewerState for viewer-init.js top-level access
         window.ViewerState = {
             allData: [], filteredData: [], loadedFiles: [], modifications: {},
-            editMode: false, selectedEntities: new Set(), psetOrder: [],
-            propertySetGroups: {}, visiblePsets: {}, searchTerm: '',
-            entityFilterValue: '', fileFilterValue: '', sortColumn: null,
-            currentPage: 1, totalPages: 1, pageSize: 50
+            selectedEntities: new Set(), psetOrder: [],
+            propertySetGroups: {}, searchTerm: ''
         };
         // Stub all viewer-core.js functions used by viewer-init.js
         window.initIFCCache = function() { return Promise.resolve(); };
@@ -445,7 +442,10 @@
     })();
     </script>
     <script src="../assets/js/common/csv.js"></script>
-    <script src="../assets/js/ifc/table-values.js"></script>
+    <script src="../assets/js/ifc/table/values.js"></script>
+    <script src="../assets/js/ifc/table/columns.js"></script>
+    <script src="../assets/js/ifc/table/rows.js"></script>
+    <script src="../assets/js/ifc/table/grid.js"></script>
     <script src="../assets/js/ifc/viewer-init.js"></script>
     <script src="../assets/js/vendor/xlsx.full.min.js"></script>
     <script src="../assets/js/ids/ids-excel-format.js"></script>
@@ -526,6 +526,7 @@
     <script src="test-suites/ifc-export.test.js"></script>
     <script src="test-suites/ifc-viewer-modifications.test.js"></script>
     <script src="test-suites/ifc-table-edit.test.js"></script>
+    <script src="test-suites/ifc-table-model.test.js"></script>
     <script src="test-suites/error-handler-buffer.test.js"></script>
     <script src="test-suites/security-xss.test.js"></script>
     <script src="../assets/js/common/bug-report.js"></script>

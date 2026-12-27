@@ -191,21 +191,11 @@ const WIZARD_STEPS = {
             },
             {
                 id: 'filters',
-                target: '#entityFilter',
+                target: '#onlyUnfilled',
                 title: 'wizard.viewer.filters.title',
                 content: 'wizard.viewer.filters.content',
                 icon: '🎯',
                 position: 'bottom',
-                required: false,
-                blockInteraction: true
-            },
-            {
-                id: 'pagination',
-                target: '.pagination-controls',
-                title: 'wizard.viewer.pagination.title',
-                content: 'wizard.viewer.pagination.content',
-                icon: '📄',
-                position: 'top',
                 required: false,
                 blockInteraction: true
             },
@@ -231,7 +221,7 @@ const WIZARD_STEPS = {
             },
             {
                 id: 'edit-mode',
-                target: '#toggleEditModeBtn',
+                target: '#tableContainer',
                 title: 'wizard.viewer.editMode.title',
                 content: 'wizard.viewer.editMode.content',
                 icon: '✏️',

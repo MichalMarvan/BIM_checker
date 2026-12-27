@@ -115,22 +115,9 @@ const ViewerState = {
     filteredData: [],
     propertySetGroups: {},
     psetOrder: [],
-    visiblePsets: {},
-    sortColumn: null,
-    sortDirection: 'asc',
     searchTerm: '',
-    entityFilterValue: '',
-    fileFilterValue: '',
-    autoScrollInterval: null,
-    lockedColumns: [],
 
-    // Pagination
-    currentPage: 1,
-    pageSize: 500,
-    totalPages: 1,
-
-    // Edit mode
-    editMode: false,
+    // Edits
     selectedEntities: new Set(),
     modifications: {},
     editingCell: null,

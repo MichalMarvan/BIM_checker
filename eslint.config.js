@@ -77,6 +77,9 @@ export default [
                 Compression: 'readonly',
                 IFCText: 'readonly',
                 IfcTableValues: 'readonly',
+                IfcTableColumns: 'readonly',
+                IfcTableRows: 'readonly',
+                IfcTableGrid: 'readonly',
                 // Phase 4: IFC parser worker
                 IFCParserCore: 'readonly',
                 // Phase 6: validation presets

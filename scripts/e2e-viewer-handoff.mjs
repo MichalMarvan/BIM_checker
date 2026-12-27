@@ -75,7 +75,6 @@ try {
         window.ViewerState.allData = [row];
         window.ViewerState.filteredData = [row];
         window.ViewerState.loadedFiles = [{ fileName: name, fileId, color: '#667eea' }];
-        window.ViewerState.pageSize = 500;
         window.renderTable();
     }, { name: fileName, fileId: ids.second, guid: targetGuids[0] });
 
@@ -83,7 +82,7 @@ try {
         target.opener() === source.target() && target.url().includes('/pages/3d-viewer.html'),
     { timeout: 30000 });
     const started = Date.now();
-    // The table shell starts visually collapsed until a file is parsed. Move
+    // The table is hidden until a file is parsed. Move
     // the real button (with its production listener) into the visible page and
     // let Puppeteer perform a trusted click so popup/user-activation behaviour
     // is tested as it is in the browser.

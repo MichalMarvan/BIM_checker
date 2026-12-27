@@ -531,8 +531,11 @@ Branch: 3d-viewer-integration
 Návrh: `docs/superpowers/specs/2026-12-27-ifc-tabulka-design.md`
 
 - [x] Oprava: Escape v buňce úpravu opravdu zruší, čísla se řadí podle velikosti, stránka varuje před zavřením s neuloženými úpravami
-- [ ] Schválení návrhu Michalem
-- [ ] Etapa 1: mřížka
-- [ ] Etapa 2: úpravy a panel
+- [x] Schválení návrhu Michalem (27. 12. 2026), doplněno mazání vlastností a sad
+- [x] Etapa 1: mřížka (kreslí jen viditelné buňky, společné hodnoty nad tabulkou, filtry v hlavičce, skupiny, uložená rozložení; stránkování, editační režim a statistiky zrušeny)
+  - Ověřeno 27. 12. 2026 · ThinkPad · D214_SO112201, D214_SO112402 a oba najednou, proklikáno v prohlížeči včetně zápisu úprav do IFC; 1654/1654 testů, přístupnost naplněné tabulky bez nálezů
+  - Rolování D214_SO112402 na stroji vytíženém jinou prací: 53 snímků/s svisle, 58 vodorovně; filtr a řazení do 100 ms, se dvěma soubory najednou do 130 ms
+  - Zbývá do etapy 4: odstranit nepoužité překlady staré tabulky (`viewer.*`)
+- [ ] Etapa 2: úpravy a panel, mazání vlastností a sad
 - [ ] Etapa 3: práce jako v Excelu
 - [ ] Etapa 4: dokončení a úklid

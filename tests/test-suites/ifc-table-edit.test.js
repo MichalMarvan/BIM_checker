@@ -3,14 +3,14 @@
 
 describe('IFC table: editing and sorting', () => {
     let saved, item, cell;
-    const NAMES = ['ViewerState', 'findViewerEntityByKey', 'updateSelectedCount'];
+    const NAMES = ['ViewerState', 'findViewerEntityByKey', 'tableValuesChanged'];
 
     beforeEach(() => {
         saved = NAMES.map(name => window[name]);
         item = { guid: 'g1', fileName: 'a.ifc', fileId: 'f', propertySets: { Pset: { Status: 'Nový' } } };
-        window.ViewerState = { editMode: true, editingCell: null, modifications: {}, allData: [item] };
+        window.ViewerState = { editingCell: null, modifications: {}, allData: [item] };
         window.findViewerEntityByKey = () => item;
-        window.updateSelectedCount = () => {};
+        window.tableValuesChanged = () => {};
         cell = document.createElement('td');
         cell.textContent = 'Nový';
         document.body.appendChild(cell);

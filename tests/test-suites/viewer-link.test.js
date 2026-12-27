@@ -104,6 +104,7 @@ describe('ViewerLink — payload buildery a klíče', () => {
         const originalState = window.ViewerState;
         const originalBuildTable = window.buildTable;
         const originalUpdateSelectedCount = window.updateSelectedCount;
+        const originalReset = window.resetTableFilters;
         try {
             const rows = [
                 { fileName: 'revision.ifc', fileId: 'rev-1', guid: 'SAME', ifcId: '10' },
@@ -116,17 +117,21 @@ describe('ViewerLink — payload buildery a klíče', () => {
             };
             window.buildTable = () => {};
             window.updateSelectedCount = () => {};
+            let resets = 0;
+            window.resetTableFilters = () => { resets++; };
             window.ViewerHandoff.applyHandoff({
                 version: 1,
                 files: [{ name: 'revision.ifc', fileId: 'rev-2' }],
                 entities: [{ fileName: 'revision.ifc', fileId: 'rev-2', guid: 'SAME', ifcId: '10' }]
             });
             expect(window.ViewerState.selectedEntities.size).toBe(1);
+            expect(resets).toBe(1);
             expect(Array.from(window.ViewerState.selectedEntities)[0].includes('rev-2')).toBe(true);
         } finally {
             window.ViewerState = originalState;
             window.buildTable = originalBuildTable;
             window.updateSelectedCount = originalUpdateSelectedCount;
+            window.resetTableFilters = originalReset;
         }
     });
 });

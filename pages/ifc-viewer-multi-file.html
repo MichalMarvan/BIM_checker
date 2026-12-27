@@ -178,101 +178,43 @@
                 </div>
             </div>
 
-            <div class="edit-panel" id="editPanel">
-                <h3 data-i18n="viewer.bulkOps">🎯 Hromadné operace</h3>
-                <p><span data-i18n="viewer.selected">Vybráno</span>: <span class="selected-count" id="selectedCount">0</span> <span data-i18n="viewer.entities">entit</span> <span id="totalFilteredCount" class="filtered-count"></span></p>
-                <div class="edit-panel-buttons">
-                    <button type="button" class="btn btn-warning" id="bulkEditBtn" disabled data-i18n="viewer.bulkEdit">✏️ Hromadná úprava PSetu</button>
-                    <button type="button" class="btn btn-success" id="addPsetBtn" disabled data-i18n="viewer.addPset">➕ Přidat PropertySet</button>
-                    <button type="button" class="btn btn-info" id="renamePsetBtn" disabled data-i18n="viewer.renamePset">🔄 Přejmenovat PropertySet</button>
-                    <button type="button" class="btn btn-info" id="renamePropertyBtn" disabled data-i18n="viewer.renameProperty">🔄 Přejmenovat Property</button>
-                    <button type="button" class="btn btn-primary" id="exportIfcBtn" disabled data-i18n="viewer.exportIfc">💾 Uložit upravený IFC</button>
-                    <button type="button" class="btn btn-secondary" id="selectAllVisibleBtn" data-i18n="viewer.selectVisible">☑️ Vybrat vše na stránce</button>
-                    <button type="button" class="btn btn-success" id="selectAllPagesBtn" data-i18n="viewer.selectAll">☑️☑️ Vybrat vše na VŠECH stránkách</button>
-                    <button type="button" class="btn btn-secondary" id="deselectAllBtn" data-i18n="viewer.deselectAll">☐ Zrušit výběr</button>
-                    <button type="button" class="btn btn-info" id="view3dSelectionBtn" disabled data-i18n="viewer.show3dSelection">🧊 Zobrazit výběr ve 3D</button>
-                    <span class="view3d-status" id="view3dStatus" aria-live="polite"></span>
-                </div>
-            </div>
-
             <div class="controls" id="controls">
-                <div style="display: flex; gap: 10px; margin-bottom: 15px; flex-wrap: wrap; align-items: center;">
-                    <button type="button" class="btn btn-info" id="toggleSpatialTreeBtn" data-i18n="viewer.spatialTree">🌳 Stromová struktura</button>
-                    <input type="text" id="searchInput" data-i18n-placeholder="viewer.search" placeholder="🔍 Hledat... (text, /regex/, nebo Sloupec /regex/)" class="control-input">
-                    <select id="entityFilter" class="control-select">
-                        <option value="" data-i18n="viewer.allEntities">Všechny entity</option>
+                <div class="table-bar">
+                    <button type="button" class="btn btn-secondary" id="filesBtn" aria-expanded="false" data-i18n="viewer.table.files">Soubory</button>
+                    <button type="button" class="btn btn-secondary" id="toggleSpatialTreeBtn" data-i18n="viewer.spatialTree">Stromová struktura</button>
+                    <input type="text" id="searchInput" data-i18n-placeholder="viewer.search" placeholder="Hledat... (text, /regex/, nebo Sloupec /regex/)" class="control-input">
+                    <select id="kindSelect" class="control-select" data-i18n-aria-label="viewer.table.kind" aria-label="Co zobrazit">
+                        <option value="elements" data-i18n="viewer.table.kindElements">Prvky</option>
+                        <option value="all" data-i18n="viewer.table.kindAll">Vše</option>
                     </select>
-                    <select id="fileFilter" class="control-select">
-                        <option value="" data-i18n="viewer.allFiles">Všechny soubory</option>
-                    </select>
-                    <select id="pageSizeSelectTop" class="control-select" style="font-weight: 600;">
-                        <option value="100" data-i18n-rows="viewer.rows">100 řádků</option>
-                        <option value="250" data-i18n-rows="viewer.rows">250 řádků</option>
-                        <option value="500" selected data-i18n-rows="viewer.rows">500 řádků</option>
-                        <option value="1000" data-i18n-rows="viewer.rows">1000 řádků</option>
-                        <option value="2500" data-i18n-rows="viewer.rows">2500 řádků</option>
-                        <option value="-1" data-i18n="viewer.allSlow">Vše (pomalé!)</option>
-                    </select>
-                    <button type="button" class="btn btn-success" id="columnManagerBtn" data-i18n="viewer.columnManager">⚙️ Správa PropertySetů</button>
+                    <label class="table-bar__field"><span data-i18n="viewer.table.groupBy">Seskupit</span>
+                        <select id="groupSelect" class="control-select"></select>
+                    </label>
+                    <button type="button" class="btn btn-secondary" id="columnManagerBtn" data-i18n="viewer.columnManager">Sloupce</button>
+                    <label class="table-bar__field"><input type="checkbox" id="onlyUnfilled"> <span data-i18n="viewer.table.onlyUnfilled">Jen nevyplněné</span></label>
                     <button type="button" class="btn btn-secondary" id="clearFiltersBtn" data-i18n="viewer.clearFilters">Vymazat filtry</button>
-                    <button type="button" class="btn btn-primary" id="toggleEditModeBtn" data-i18n="viewer.editMode">✏️ Editační režim</button>
-                    <button type="button" class="btn btn-primary" id="exportBtn" data-i18n="btn.export">📥 Export CSV</button>
+                    <span class="table-bar__gap"></span>
+                    <span class="table-bar__count" id="tableCount" role="status"></span>
+                    <button type="button" class="btn btn-secondary" id="exportBtn" data-i18n="btn.export">Export CSV</button>
+                    <button type="button" class="btn btn-primary" id="exportIfcBtn" disabled><span data-i18n="viewer.exportIfc">Uložit upravený IFC</span> <span id="editCount"></span></button>
                 </div>
-
-                <div class="column-manager" id="columnManager">
-                    <h3 data-i18n="viewer.columnManagerTitle">🔧 Přesuňte PropertySety (☰) nebo jednotlivé Properties (⋮)</h3>
-                    <div id="psetList"></div>
-                    <div style="margin-top: 15px; display: flex; gap: 10px;">
-                        <button type="button" class="btn btn-success" id="applyColumnsBtn" data-i18n="viewer.applyChanges">✓ Použít změny</button>
-                        <button type="button" class="btn btn-secondary" id="selectAllBtn" data-i18n="viewer.selectAllColumns">Vybrat vše</button>
-                        <button type="button" class="btn btn-secondary" id="deselectAllColumnsBtn" data-i18n="viewer.deselectAllColumns">Odebrat vše</button>
-                    </div>
-                </div>
+                <div class="table-chips" id="filterChips"></div>
+                <div class="common-bar" id="commonBar" hidden></div>
             </div>
 
-            <div class="table-container" id="tableContainer">
-                <table class="data-table">
-                    <thead>
-                        <tr class="header-row-pset" id="headerRowPset"></tr>
-                        <tr class="header-row-prop" id="headerRowProp"></tr>
-                    </thead>
-                    <tbody id="tableBody"></tbody>
-                </table>
+            <div class="edit-panel" id="editPanel">
+                <span><span data-i18n="viewer.selected">Vybráno</span>: <strong id="selectedCount">0</strong></span>
+                <button type="button" class="btn btn-primary" id="bulkEditBtn" data-i18n="viewer.bulkEdit">Upravit hodnotu</button>
+                <button type="button" class="btn btn-secondary" id="addPsetBtn" data-i18n="viewer.addPset">Přidat vlastnost</button>
+                <button type="button" class="btn btn-secondary" id="renamePsetBtn" data-i18n="viewer.renamePset">Přejmenovat PropertySet</button>
+                <button type="button" class="btn btn-secondary" id="renamePropertyBtn" data-i18n="viewer.renameProperty">Přejmenovat Property</button>
+                <button type="button" class="btn btn-secondary" id="view3dSelectionBtn" data-i18n="viewer.show3dSelection">Zobrazit výběr ve 3D</button>
+                <button type="button" class="btn btn-secondary" id="deselectAllBtn" data-i18n="viewer.deselectAll">Zrušit výběr</button>
             </div>
+            <span class="view3d-status" id="view3dStatus" aria-live="polite"></span>
 
-            <div class="pagination-container" id="paginationContainer">
-                <div class="pagination-info">
-                    <span id="paginationInfo"></span>
-                </div>
-                <div class="pagination-controls">
-                    <button type="button" id="firstPageBtn" data-i18n-title="viewer.firstPage" title="První stránka">⏮️</button>
-                    <button type="button" id="prevPageBtn" data-i18n-title="viewer.previousPage" title="Předchozí stránka">◀️</button>
-
-                    <div class="page-input-group">
-                        <span data-i18n="viewer.page">Stránka</span>
-                        <input type="number" id="pageInput" min="1" value="1">
-                        <span data-i18n="viewer.of">z</span> <span id="totalPages">1</span>
-                        <button type="button" id="goToPageBtn" data-i18n="viewer.goTo">Přejít</button>
-                    </div>
-
-                    <button type="button" id="nextPageBtn" data-i18n-title="viewer.nextPage" title="Další stránka">▶️</button>
-                    <button type="button" id="lastPageBtn" data-i18n-title="viewer.lastPage" title="Poslední stránka">⏭️</button>
-
-                    <select id="pageSizeSelect">
-                        <option value="100" data-i18n-rows="viewer.rows">100 řádků</option>
-                        <option value="250" data-i18n-rows="viewer.rows">250 řádků</option>
-                        <option value="500" selected data-i18n-rows="viewer.rows">500 řádků</option>
-                        <option value="1000" data-i18n-rows="viewer.rows">1000 řádků</option>
-                        <option value="2500" data-i18n-rows="viewer.rows">2500 řádků</option>
-                        <option value="-1" data-i18n="viewer.allSlow">Vše (pomalé!)</option>
-                    </select>
-                </div>
-            </div>
-
-            <div id="statsSection" class="stats-section" style="display: none;">
-                <h3 data-i18n="viewer.totalStats"></h3>
-                <div id="statsGrid" class="stats-grid"></div>
-            </div>
+            <section class="table-container" id="tableContainer" aria-label="IFC" data-i18n-aria-label="viewer.title"></section>
+            <p class="table-empty" id="tableEmpty" data-i18n="viewer.noData" hidden></p>
         </div>
     <footer class="footer-modern">
         <div class="footer-container">
@@ -513,8 +455,12 @@
     <script src="../assets/js/ifc/viewer-core.js"></script>
     <script src="../assets/js/ifc/viewer-parser.js"></script>
     <script src="../assets/js/ifc/ifc-export.js"></script>
-    <script src="../assets/js/ifc/table-values.js"></script>
+    <script src="../assets/js/ifc/table/values.js"></script>
+    <script src="../assets/js/ifc/table/columns.js"></script>
+    <script src="../assets/js/ifc/table/rows.js"></script>
+    <script src="../assets/js/ifc/table/grid.js"></script>
     <script src="../assets/js/ifc/viewer-ui.js"></script>
+    <script src="../assets/js/ifc/table/view.js"></script>
     <script src="../assets/js/ifc/viewer-init.js"></script>
     <script src="../assets/js/ifc/viewer-handoff.js"></script>
     <!-- Optional web/PWA release checker -->

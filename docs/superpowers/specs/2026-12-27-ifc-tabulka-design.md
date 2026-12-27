@@ -1,6 +1,6 @@
 # IFC tabulka: mřížka a panel vlastností
 
-Datum: 27. 12. 2026 · Stav: **čeká na schválení** · Stránka: `pages/ifc-viewer-multi-file.html`
+Datum: 27. 12. 2026 · Stav: schváleno 27. 12. 2026 · Stránka: `pages/ifc-viewer-multi-file.html`
 
 ## Cíl
 
@@ -58,6 +58,7 @@ Po načtení souboru se velká plocha pro nahrání zmenší na tlačítko v li�
 - Samostatný editační režim odpadá: dvojklik, Enter nebo psaní otevře buňku, Escape úpravu zruší.
 - **Panel** ukazuje vlastnosti vybraných prvků po sadách. Různé hodnoty hlásí jako „různé: 3“ a po rozbalení je vypíše s počty. Zápis platí pro všechny vybrané.
 - Volba „jen kde není vyplněno“ chrání hodnoty, které už někdo zadal.
+- Vlastnost nebo celou sadu jde u vybraných prvků smazat. Zápis do IFC se o to rozšíří: sdílená sada se u ostatních prvků nezmění a prázdná sada i její vazba se odstraní. Smazání je vidět v přehledu změn a jde vrátit.
 - „Přidat vlastnost“ nabízí názvy z načtených souborů a z oficiálních šablon buildingSMART. Přejmenování sady a vlastnosti je v nabídce u názvu.
 - Klávesy: šipky, Shift + šipky, Ctrl+C, Ctrl+V bloku z Excelu, Ctrl+D vyplnit dolů, Ctrl+Z a Ctrl+Y.
 - Vložení větší než vybraná oblast nebo mimo upravitelné sloupce se před zápisem ukáže k potvrzení.
@@ -77,7 +78,7 @@ Moduly v `assets/js/ifc/table/`, každý jde testovat samostatně:
 | `edit-store.js` | jediné místo pro změny; krok zpět a vpřed; seznam změn | – |
 | `edit-drafts.js` | rozdělaná práce v IndexedDB podle souboru a otisku obsahu | `edit-store` |
 | `columns.js` | vyplněnost, společné hodnoty, zástupná slova, uložená rozložení | – |
-| `rows.js` | druh řádků, hledání, filtry, řazení, skupiny | `columns`, `table-values` |
+| `rows.js` | druh řádků, hledání, filtry, řazení, skupiny | `columns`, `values` |
 | `grid.js` | kreslení viditelné části, klávesy, výběr, schránka | jen vstupní data a události |
 | `property-panel.js` | společné vlastnosti výběru a hromadný zápis | `edit-store`, `columns` |
 | `changes-dialog.js` | přehled změn a uložení | `edit-store`, `IfcExport` |
@@ -92,7 +93,7 @@ Moduly v `assets/js/ifc/table/`, každý jde testovat samostatně:
 Po každé etapě je stránka použitelná a jde vyzkoušet.
 
 1. **Mřížka:** zobrazení, sloupce, filtry, skupiny. Úpravy dočasně dnešními okny.
-2. **Úpravy:** `edit-store`, panel, přehled změn, rozdělaná práce. Stará okna se odstraní.
+2. **Úpravy:** `edit-store`, panel, mazání vlastností a sad, přehled změn, rozdělaná práce. Stará okna se odstraní.
 3. **Práce jako v Excelu:** výběr oblasti, schránka, vyplnění dolů.
 4. **Dokončení:** čeština a angličtina, průvodce, nápověda, přístupnost, úklid starého kódu.
 
@@ -106,5 +107,4 @@ Po každé etapě je stránka použitelná a jde vyzkoušet.
 ## Mimo rozsah
 
 - Načtení upraveného Excelu zpět, kontrola proti IDS přímo v tabulce: vhodné další kroky.
-- Mazání vlastností a sad: zápis do IFC to dnes neumí.
 - Úprava geometrie, vztahů a atributů prvku (Name, Tag).

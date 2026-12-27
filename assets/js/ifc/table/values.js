@@ -46,5 +46,5 @@ window.IfcTableValues = (function() {
         return files.filter(file => editsOf(file, modifications) !== (savedEdits.get(fileKey(file)) ?? '[]'));
     }
 
-    return Object.freeze({ compare, markSaved, unsavedFiles });
+    return Object.freeze({ compare, toNumber, markSaved, unsavedFiles });
 })();

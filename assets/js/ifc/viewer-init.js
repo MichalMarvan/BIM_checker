@@ -33,43 +33,9 @@ viewerFileInput.addEventListener('change', (e) => {
     }
 });
 
-// =======================
-// COLUMN MANAGER
-// =======================
-
-document.getElementById('columnManagerBtn').addEventListener('click', () => {
-    const manager = document.getElementById('columnManager');
-    const currentDisplay = window.getComputedStyle(manager).display;
-    manager.style.display = currentDisplay === 'none' ? 'block' : 'none';
-});
-
-document.getElementById('applyColumnsBtn').addEventListener('click', () => {
-    window.buildTable();
-    document.getElementById('columnManager').style.display = 'none';
-});
-
-document.getElementById('selectAllBtn').addEventListener('click', () => {
-    const state = window.ViewerState;
-    for (const psetName of state.psetOrder) {
-        if (state.propertySetGroups[psetName]) {
-            for (const propName of state.propertySetGroups[psetName]) {
-                state.visiblePsets[psetName][propName] = true;
-            }
-        }
-    }
-    window.buildPsetManager();
-});
-
-document.getElementById('deselectAllColumnsBtn').addEventListener('click', () => {
-    const state = window.ViewerState;
-    for (const psetName of state.psetOrder) {
-        if (state.propertySetGroups[psetName]) {
-            for (const propName of state.propertySetGroups[psetName]) {
-                state.visiblePsets[psetName][propName] = false;
-            }
-        }
-    }
-    window.buildPsetManager();
+document.getElementById('filesBtn').addEventListener('click', (e) => {
+    const open = document.body.classList.toggle('show-files');
+    e.currentTarget.setAttribute('aria-expanded', String(open));
 });
 
 // =======================
@@ -90,39 +56,6 @@ document.getElementById('searchInput').addEventListener('input', (e) => {
             });
         }
     }
-
-    window.applyFiltersAndRender();
-});
-
-document.getElementById('entityFilter').addEventListener('change', (e) => {
-    window.ViewerState.entityFilterValue = e.target.value;
-    window.applyFiltersAndRender();
-});
-
-document.getElementById('fileFilter').addEventListener('change', (e) => {
-    window.ViewerState.fileFilterValue = e.target.value;
-    window.applyFiltersAndRender();
-});
-
-document.getElementById('clearFiltersBtn').addEventListener('click', () => {
-    const state = window.ViewerState;
-    state.searchTerm = '';
-    state.entityFilterValue = '';
-    state.fileFilterValue = '';
-    state.sortColumn = null;
-    window.selectedSpatialIds = null;
-    window.selectedSpatialFileName = null;
-
-    const searchInput = document.getElementById('searchInput');
-    searchInput.value = '';
-    searchInput.classList.remove('spatial-filter-active');
-
-    document.getElementById('entityFilter').value = '';
-    document.getElementById('fileFilter').value = '';
-
-    document.querySelectorAll('.tree-node-header').forEach(header => {
-        header.classList.remove('active');
-    });
 
     window.applyFiltersAndRender();
 });
@@ -157,163 +90,6 @@ document.getElementById('exportBtn').addEventListener('click', () => {
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 });
 
-// =======================
-// PAGINATION
-// =======================
-
-document.getElementById('firstPageBtn').addEventListener('click', () => {
-    window.ViewerState.currentPage = 1;
-    window.renderTable();
-});
-
-document.getElementById('prevPageBtn').addEventListener('click', () => {
-    const state = window.ViewerState;
-    if (state.currentPage > 1) {
-        state.currentPage--;
-        window.renderTable();
-    }
-});
-
-document.getElementById('nextPageBtn').addEventListener('click', () => {
-    const state = window.ViewerState;
-    if (state.currentPage < state.totalPages) {
-        state.currentPage++;
-        window.renderTable();
-    }
-});
-
-document.getElementById('lastPageBtn').addEventListener('click', () => {
-    const state = window.ViewerState;
-    state.currentPage = state.totalPages;
-    window.renderTable();
-});
-
-document.getElementById('goToPageBtn').addEventListener('click', () => {
-    const state = window.ViewerState;
-    const pageInput = document.getElementById('pageInput');
-    const page = parseInt(pageInput.value);
-    if (page >= 1 && page <= state.totalPages) {
-        state.currentPage = page;
-        window.renderTable();
-    } else {
-        ErrorHandler.warning(`${i18n.t('viewer.pageRange')} ${state.totalPages}`);
-        pageInput.value = state.currentPage;
-    }
-});
-
-document.getElementById('pageInput').addEventListener('keypress', (e) => {
-    if (e.key === 'Enter') {
-        document.getElementById('goToPageBtn').click();
-    }
-});
-
-document.getElementById('pageSizeSelect').addEventListener('change', (e) => {
-    const state = window.ViewerState;
-    state.pageSize = parseInt(e.target.value);
-    document.getElementById('pageSizeSelectTop').value = e.target.value;
-    state.currentPage = 1;
-    window.renderTable();
-});
-
-document.getElementById('pageSizeSelectTop').addEventListener('change', (e) => {
-    const state = window.ViewerState;
-    state.pageSize = parseInt(e.target.value);
-    document.getElementById('pageSizeSelect').value = e.target.value;
-    state.currentPage = 1;
-    window.renderTable();
-});
-
-// =======================
-// EDIT MODE
-// =======================
-
-document.getElementById('toggleEditModeBtn').addEventListener('click', () => {
-    const state = window.ViewerState;
-    state.editMode = !state.editMode;
-    const btn = document.getElementById('toggleEditModeBtn');
-    const editPanel = document.getElementById('editPanel');
-
-    if (state.editMode) {
-        btn.textContent = `👁️ ${i18n.t('viewer.viewMode')}`;
-        btn.classList.remove('btn-primary');
-        btn.classList.add('btn-warning');
-        editPanel.classList.add('active');
-        document.body.classList.add('edit-mode');
-    } else {
-        btn.textContent = `✏️ ${i18n.t('viewer.editMode')}`;
-        btn.classList.remove('btn-warning');
-        btn.classList.add('btn-primary');
-        editPanel.classList.remove('active');
-        document.body.classList.remove('edit-mode');
-        state.selectedEntities.clear();
-    }
-
-    window.buildTable();
-});
-
-document.getElementById('selectAllVisibleBtn').addEventListener('click', () => {
-    const state = window.ViewerState;
-    if (!state.editMode) {
-        ErrorHandler.warning(i18n.t('viewer.enableEditFirst'));
-        return;
-    }
-    const startIndex = state.pageSize === -1 ? 0 : (state.currentPage - 1) * state.pageSize;
-    const endIndex = state.pageSize === -1 ? state.filteredData.length : Math.min(startIndex + state.pageSize, state.filteredData.length);
-    const pageData = state.filteredData.slice(startIndex, endIndex);
-    pageData.forEach(item => state.selectedEntities.add(window.viewerEntityKey(item)));
-    window.updateSelectedCount();
-    window.renderTable();
-});
-
-document.getElementById('selectAllPagesBtn').addEventListener('click', () => {
-    const state = window.ViewerState;
-    if (!state.editMode) {
-        ErrorHandler.warning(i18n.t('viewer.enableEditFirst'));
-        return;
-    }
-
-    const totalCount = state.filteredData.length;
-
-    if (totalCount === 0) {
-        ErrorHandler.warning(i18n.t('viewer.noEntities'));
-        return;
-    }
-
-    if (totalCount > 1000) {
-        const confirmed = confirm(
-            `${i18n.t('viewer.confirmSelectAll')} ${totalCount} ${i18n.t('viewer.entities')}?\n\n` +
-            `${i18n.t('viewer.mayTakeLonger')}`
-        );
-        if (!confirmed) {
-            return;
-        }
-    }
-
-    state.filteredData.forEach(item => {
-        if (item && item.guid) {
-            state.selectedEntities.add(window.viewerEntityKey(item));
-        }
-    });
-
-    window.updateSelectedCount();
-    window.renderTable();
-
-    const message = document.createElement('div');
-    message.style.cssText = 'position: fixed; top: 20px; right: 20px; background: #28a745; color: white; padding: 15px 20px; border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.3); z-index: 10000; font-weight: 600;';
-    message.textContent = `✓ ${i18n.t('viewer.selectedAll')} ${totalCount} ${i18n.t('viewer.entities')}`;
-    document.body.appendChild(message);
-
-    setTimeout(() => {
-        message.remove();
-    }, 3000);
-});
-
-document.getElementById('deselectAllBtn').addEventListener('click', () => {
-    window.ViewerState.selectedEntities.clear();
-    window.updateSelectedCount();
-    window.renderTable();
-});
-
 const view3dSelectionBtn = document.getElementById('view3dSelectionBtn');
 if (view3dSelectionBtn) {
     view3dSelectionBtn.addEventListener('click', (e) => {
@@ -325,10 +101,11 @@ if (view3dSelectionBtn) {
 // CELL EDITING
 // =======================
 
+/** Opens an input in the cell and returns it; null when the cell is being edited already. */
 function makeEditable(cell, entityKey, psetName, propName) {
     const state = window.ViewerState;
-    if (!state.editMode || state.editingCell === cell) {
-        return;
+    if (state.editingCell === cell) {
+        return null;
     }
 
     state.editingCell = cell;
@@ -337,7 +114,8 @@ function makeEditable(cell, entityKey, psetName, propName) {
     const input = document.createElement('input');
     input.type = 'text';
     input.className = 'cell-editor';
-    input.value = currentValue === '-' ? '' : currentValue;
+    input.value = currentValue;
+    input.setAttribute('aria-label', `${psetName} / ${propName}`);
 
     input.addEventListener('blur', () => {
         if (state.editingCell === cell) {
@@ -346,18 +124,24 @@ function makeEditable(cell, entityKey, psetName, propName) {
     });
 
     input.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' && e.key !== 'Escape') {
+            return;
+        }
+        e.stopPropagation();
         if (e.key === 'Enter') {
             saveCell(input, cell, entityKey, psetName, propName);
-        } else if (e.key === 'Escape') {
+        } else {
             state.editingCell = null;
             cell.textContent = currentValue;
         }
+        document.getElementById('tableContainer').focus();
     });
 
     cell.textContent = '';
     cell.appendChild(input);
     input.focus();
     input.select();
+    return input;
 }
 
 function saveCell(input, cell, entityKey, psetName, propName) {
@@ -370,31 +154,23 @@ function saveCell(input, cell, entityKey, psetName, propName) {
         return;
     }
 
+    cell.textContent = newValue;
     const previousValue = entity.propertySets[psetName]?.[propName] ?? '';
     if (newValue === String(previousValue).trim()) {
-        cell.textContent = newValue || '-';
         return;
     }
 
-    if (!state.modifications[entityKey]) {
-        state.modifications[entityKey] = {};
-    }
-    if (!state.modifications[entityKey][psetName]) {
-        state.modifications[entityKey][psetName] = {};
-    }
-
+    state.modifications[entityKey] ??= {};
+    state.modifications[entityKey][psetName] ??= {};
     state.modifications[entityKey][psetName][propName] = newValue;
-
-    if (!entity.propertySets[psetName]) {
-        entity.propertySets[psetName] = {};
-    }
+    entity.propertySets[psetName] ??= {};
     entity.propertySets[psetName][propName] = newValue;
 
-    cell.textContent = newValue || '-';
-    cell.style.color = newValue ? '#212529' : '#ccc';
+    cell.title = newValue;
+    cell.classList.toggle('is-unfilled', !IfcTableColumns.isFilled(newValue));
     cell.classList.add('modified-cell');
 
-    window.updateSelectedCount();
+    window.tableValuesChanged();
 }
 
 window.makeEditable = makeEditable;
@@ -604,12 +380,10 @@ function applyAddPset() {
     if (!state.propertySetGroups[psetName]) {
         state.propertySetGroups[psetName] = [];
         state.psetOrder.push(psetName);
-        state.visiblePsets[psetName] = {};
     }
 
     if (!state.propertySetGroups[psetName].includes(propName)) {
         state.propertySetGroups[psetName].push(propName);
-        state.visiblePsets[psetName][propName] = true;
     }
 
     for (const entityKey of state.selectedEntities) {
@@ -1794,30 +1568,6 @@ function initSpatialTreeListeners() {
     }
 }
 
-function initScrollSpeedLimiter() {
-    const tableContainer = document.getElementById('tableContainer');
-    if (!tableContainer) {
-        return;
-    }
-
-    const MAX_SCROLL_SPEED = 100;
-
-    tableContainer.addEventListener('wheel', (e) => {
-        const isHorizontal = Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.shiftKey;
-
-        if (isHorizontal) {
-            e.preventDefault();
-            let delta = e.shiftKey ? e.deltaY : e.deltaX;
-
-            if (Math.abs(delta) > MAX_SCROLL_SPEED) {
-                delta = Math.sign(delta) * MAX_SCROLL_SPEED;
-            }
-
-            tableContainer.scrollLeft += delta;
-        }
-    }, { passive: false });
-}
-
 // Initialize IFC cache
 window.initIFCCache().catch(() => {});
 
@@ -1825,11 +1575,9 @@ window.initIFCCache().catch(() => {});
 if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', () => {
         initSpatialTreeListeners();
-        initScrollSpeedLimiter();
     });
 } else {
     initSpatialTreeListeners();
-    initScrollSpeedLimiter();
 }
 
 // Language change handler
@@ -1837,8 +1585,6 @@ window.addEventListener('languageChanged', () => {
     const state = window.ViewerState;
     if (state.allData.length > 0) {
         window.updateUI();
-        window.showStatistics();
-        window.applyFiltersAndRender();
     }
 });
 

@@ -115,12 +115,10 @@
     function applyHandoff(payload) {
         const state = window.ViewerState;
         const filter = buildFilter(payload);
+        window.resetTableFilters();
         state.handoffFilter = filter;
         state.handoffRowKeys = new Set();
         state.selectedEntities.clear();
-        state.searchTerm = '';
-        state.entityFilterValue = '';
-        state.fileFilterValue = '';
 
         if (filter.hasEntities) {
             for (const item of state.allData) {
@@ -134,19 +132,6 @@
                     state.selectedEntities.add(handoffKey(item));
                 }
             }
-        }
-
-        const searchInput = document.getElementById('searchInput');
-        if (searchInput) {
-            searchInput.value = '';
-        }
-        const entityFilter = document.getElementById('entityFilter');
-        if (entityFilter) {
-            entityFilter.value = '';
-        }
-        const fileFilter = document.getElementById('fileFilter');
-        if (fileFilter) {
-            fileFilter.value = '';
         }
 
         window.buildTable();
