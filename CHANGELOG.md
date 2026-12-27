@@ -26,6 +26,7 @@ All notable changes to this project will be documented in this file.
 - **3D viewer:** elements longer than 1 km (road and railway bodies, terrain) are no longer left out, and thin linear structures stay visible when the whole model is in view
 - **3D viewer:** turning the model is smoother on weaker graphics cards: when the card cannot keep up, shading of corners and then resolution are reduced while the camera moves; a still picture keeps the full quality
 - A file that the browser could not store is no longer listed as saved
+- **IFC table:** Escape in a cell really cancels the edit (the cancelled value used to be written to the exported IFC), numbers are sorted by size, and the page warns before it is closed with unsaved edits
 
 ### Added
 - **Files over 512 MB** open also in the validator, the IFC table and its export

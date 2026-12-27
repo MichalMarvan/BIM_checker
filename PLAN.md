@@ -525,3 +525,14 @@ Cíl: viewer a parser správně podle buildingSMART; postup = validace → viewe
 - [ ] Zbývá: ADD2 EXPRESS pro IFC4X3
 
 Branch: 3d-viewer-integration
+
+## IFC tabulka: mřížka a panel vlastností (2026-12-27)
+
+Návrh: `docs/superpowers/specs/2026-12-27-ifc-tabulka-design.md`
+
+- [x] Oprava: Escape v buňce úpravu opravdu zruší, čísla se řadí podle velikosti, stránka varuje před zavřením s neuloženými úpravami
+- [ ] Schválení návrhu Michalem
+- [ ] Etapa 1: mřížka
+- [ ] Etapa 2: úpravy a panel
+- [ ] Etapa 3: práce jako v Excelu
+- [ ] Etapa 4: dokončení a úklid

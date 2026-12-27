@@ -964,13 +964,7 @@ function applyFiltersAndRender() {
                 valB = b.propertySets[psetName]?.[propName] || '';
             }
 
-            if (valA < valB) {
-                return state.sortDirection === 'asc' ? -1 : 1;
-            }
-            if (valA > valB) {
-                return state.sortDirection === 'asc' ? 1 : -1;
-            }
-            return 0;
+            return IfcTableValues.compare(valA, valB, state.sortDirection);
         });
     }
 

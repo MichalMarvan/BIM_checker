@@ -340,15 +340,17 @@ function makeEditable(cell, entityKey, psetName, propName) {
     input.value = currentValue === '-' ? '' : currentValue;
 
     input.addEventListener('blur', () => {
-        saveCell(input, cell, entityKey, psetName, propName);
+        if (state.editingCell === cell) {
+            saveCell(input, cell, entityKey, psetName, propName);
+        }
     });
 
     input.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') {
             saveCell(input, cell, entityKey, psetName, propName);
         } else if (e.key === 'Escape') {
-            cell.textContent = currentValue;
             state.editingCell = null;
+            cell.textContent = currentValue;
         }
     });
 
@@ -360,18 +362,17 @@ function makeEditable(cell, entityKey, psetName, propName) {
 
 function saveCell(input, cell, entityKey, psetName, propName) {
     const state = window.ViewerState;
+    state.editingCell = null;
     const newValue = input.value.trim();
     const entity = window.findViewerEntityByKey(entityKey);
 
     if (!entity) {
-        state.editingCell = null;
         return;
     }
 
     const previousValue = entity.propertySets[psetName]?.[propName] ?? '';
     if (newValue === String(previousValue).trim()) {
         cell.textContent = newValue || '-';
-        state.editingCell = null;
         return;
     }
 
@@ -393,7 +394,6 @@ function saveCell(input, cell, entityKey, psetName, propName) {
     cell.style.color = newValue ? '#212529' : '#ccc';
     cell.classList.add('modified-cell');
 
-    state.editingCell = null;
     window.updateSelectedCount();
 }
 
@@ -984,6 +984,7 @@ async function exportModifiedIFC(fileInfo) {
                     folderPath: window._currentIFCFolder || ''
                 });
                 if (result.ok) {
+                    IfcTableValues.markSaved(fileInfo, state.modifications);
                     if (window.BIMStorageCardFolderStates && window.BIMStorageCardFolderStates.refresh) {
                         window.BIMStorageCardFolderStates.refresh();
                     }
@@ -997,6 +998,7 @@ async function exportModifiedIFC(fileInfo) {
         }
 
         downloadModifiedIFC(modifiedIfc, fileInfo.fileName);
+        IfcTableValues.markSaved(fileInfo, state.modifications);
     } catch (error) {
         ErrorHandler.error(`${i18n.t('viewer.exportError')} ${error.message}`);
     }
@@ -1842,3 +1844,10 @@ window.addEventListener('languageChanged', () => {
 
 // Expose pure functions for testing and external use
 window.applyModificationsToIFC = applyModificationsToIFC;
+
+window.addEventListener('beforeunload', (e) => {
+    const { loadedFiles, modifications } = window.ViewerState;
+    if (IfcTableValues.unsavedFiles(loadedFiles, modifications).length > 0) {
+        e.preventDefault();
+    }
+});

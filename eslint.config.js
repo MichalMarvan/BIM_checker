@@ -76,6 +76,7 @@ export default [
                 // Phase 3a: gzip compression
                 Compression: 'readonly',
                 IFCText: 'readonly',
+                IfcTableValues: 'readonly',
                 // Phase 4: IFC parser worker
                 IFCParserCore: 'readonly',
                 // Phase 6: validation presets
