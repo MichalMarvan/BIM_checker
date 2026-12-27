@@ -6,7 +6,7 @@ Datum: 27. 12. 2026 · Stav: schváleno 27. 12. 2026 · Stránka: `pages/ifc-vie
 
 Rychle najít prvky, kterým chybí informace, a hromadně je doplnit, aby výsledkem byl správný IFC soubor.
 
-**Předpoklad (Michal nepotvrdil):** nejčastější prací je hromadné doplňování „Nevyplněno“ u skupin prvků. Opravy jednotlivých hodnot a kontrola toho, co chybí, mají fungovat také, ale rozložení se řídí hromadným doplňováním.
+**Jak se s tabulkou pracuje (Michal, 27. 12. 2026):** doplňují se chybějící hodnoty a porovnává se, zda mají stejné prvky vyplněné stejné vlastnosti napříč IFC soubory. Každý projektant vyplňuje jinak a v IDS se někdy na něco zapomene, proto je potřeba i kontrola okem.
 
 ## Proč
 
@@ -53,6 +53,16 @@ Po načtení souboru se velká plocha pro nahrání zmenší na tlačítko v li�
 - Hledání zachová dnešní zápis včetně regulárních výrazů.
 - Seskupení podle typu, vrstvy, souboru nebo libovolné vlastnosti. Zaškrtnutí skupiny vybere její prvky.
 - Pořadí, šířka, skrytí a připnutí sloupců se pamatují. Rozložení jde uložit pod názvem.
+
+### Porovnání souborů (návrh, čeká na schválení)
+- Přepínač „Porovnat soubory“ se nabídne při dvou a více souborech. Řádek je druh prvku, sloupce jsou vlastnosti a v buňce je pro každý soubor podíl vyplněných prvků.
+- Stejné prvky se poznají podle zvolené vlastnosti. Výchozí je `IfcCZElement`, když v souborech je, jinak typ prvku; jde zvolit i vrstvu nebo jinou vlastnost.
+- Zvýrazní se buňka, kde jeden soubor vlastnost vyplňuje a jiný ne. Volba „Jen rozdíly“ skryje ostatní.
+- Druh prvku, který je jen v některém souboru, se ukáže zvlášť a za rozdíl se nepočítá.
+- Klepnutí na buňku otevře v tabulce dotčené prvky, kde jde hodnoty rovnou doplnit.
+- Porovnává se vyplněnost, ne shoda hodnot: třída betonu se u dvou mostů lišit smí. Hodnoty použité v každém souboru jsou v popisku buňky, aby byl vidět různý zápis téhož.
+
+Změřeno na D214_SO112201 a D214_SO112402: `IfcCZElement` je vyplněný u všech prvků, oba soubory mají 8 společných druhů a u nich 35 vlastností, které vyplňuje jen jeden ze souborů. Příklad: výztuž a beton nosné konstrukce 100 % proti 0 %.
 
 ### Úpravy
 - Samostatný editační režim odpadá: dvojklik, Enter nebo psaní otevře buňku, Escape úpravu zruší.
