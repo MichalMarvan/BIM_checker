@@ -144,10 +144,14 @@ END-ISO-10303-21;
             delete model.meta.modelId;
             return model;
         };
-        const canvas = Object.assign(document.createElement('canvas'), { width: 16, height: 16 });
         const prepared = await build({ withoutScreen: true });
         expect(prepared.position.length > 0).toBe(true);
-        expect(plain(prepared)).toBe(plain(await build({ canvas })));
         expect(isCurrentCache(new ArrayBuffer(16))).toBe(false);
+        if (!document.createElement('canvas').getContext('webgl2')) {
+            console.warn('prepared-files: no WebGL here, comparison with the 3D viewer skipped');
+            return;
+        }
+        const canvas = Object.assign(document.createElement('canvas'), { width: 16, height: 16 });
+        expect(plain(prepared)).toBe(plain(await build({ canvas })));
     });
 });
