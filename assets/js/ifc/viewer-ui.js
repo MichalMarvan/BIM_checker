@@ -2,7 +2,7 @@
 /* Copyright (C) 2025 Michal Marvan */
 /* ===========================================
    BIM CHECKER - IFC VIEWER UI
-   Files, names changed by the user, 3D viewer link
+   Files, 3D viewer link
    =========================================== */
 
 // =======================
@@ -52,10 +52,18 @@ async function handleFiles(files) {
     }
 }
 
-async function removeFile(index) {
-    const state = window.ViewerState;
-    const file = state.loadedFiles[index];
+function removeFile(index) {
+    const file = window.ViewerState.loadedFiles[index];
+    if (window.tableEditing().isUnsaved(file)) {
+        ErrorHandler.confirm(i18n.t('viewer.edit.closeUnsaved', { file: file.fileName }), () => closeFile(file));
+    } else {
+        closeFile(file);
+    }
+}
 
+async function closeFile(file) {
+    const state = window.ViewerState;
+    const index = state.loadedFiles.indexOf(file);
     await window.deleteIFCContent(file.fileName, file.fileId);
 
     state.loadedFiles.splice(index, 1);
@@ -65,9 +73,7 @@ async function removeFile(index) {
             state.selectedEntities.delete(key);
         }
     }
-    for (const key of Object.keys(state.modifications).filter(key => key.startsWith(prefix))) {
-        delete state.modifications[key];
-    }
+    window.tableEditing().fileClosed(file);
     combineData();
     if (state.loadedFiles.length > 0) {
         updateUI();
@@ -108,7 +114,26 @@ function updateFileList() {
 function combineData() {
     const state = window.ViewerState;
     state.allData.setArrays(state.loadedFiles.map(f => f.data));
+    collectPropertySets();
+}
 
+// Every name the page has seen in the order it came, so that a name that returns finds its place.
+const seenPsets = [];
+const seenProperties = new Map();
+
+/** A new name of a property, or of a set when propName is null, will stand next to the old one. */
+function nameAfter(psetName, propName, newName) {
+    const [seen, name] = propName === null ? [seenPsets, psetName] : [seenProperties.get(psetName), propName];
+    if (!seen.includes(newName)) {
+        seen.splice(seen.indexOf(name) + 1, 0, newName);
+        if (propName === null) {
+            seenProperties.set(newName, [...seenProperties.get(psetName)]);
+        }
+    }
+}
+
+function collectPropertySets() {
+    const state = window.ViewerState;
     const found = new Map();
     for (const item of state.allData) {
         for (const [psetName, props] of Object.entries(item.propertySets)) {
@@ -121,13 +146,18 @@ function combineData() {
         }
     }
 
-    const merge = (known, present) => [
-        ...known.filter(name => present.has(name)),
-        ...[...present].filter(name => !known.includes(name)).sort()
-    ];
-    state.psetOrder = merge(state.psetOrder, new Set(found.keys()));
-    state.propertySetGroups = Object.fromEntries(state.psetOrder.map(psetName =>
-        [psetName, merge(state.propertySetGroups[psetName] || [], found.get(psetName))]));
+    const place = (seen, present) => {
+        const known = new Set(seen);
+        seen.push(...[...present].filter(name => !known.has(name)).sort());
+        return seen.filter(name => present.has(name));
+    };
+    state.psetOrder = place(seenPsets, new Set(found.keys()));
+    state.propertySetGroups = Object.fromEntries(state.psetOrder.map(psetName => {
+        if (!seenProperties.has(psetName)) {
+            seenProperties.set(psetName, []);
+        }
+        return [psetName, place(seenProperties.get(psetName), found.get(psetName))];
+    }));
 }
 
 // =======================
@@ -138,65 +168,7 @@ function updateUI() {
     document.body.classList.add('has-data');
     updateFileList();
     window.buildTable();
-}
-
-// =======================
-// NAMES CHANGED BY THE USER
-// =======================
-
-function findPsetRename(psetName) {
-    const state = window.ViewerState;
-    const newNames = new Set();
-    for (const guid in state.modifications) {
-        const newName = state.modifications[guid]?.renamedPsets?.[psetName];
-        if (newName !== undefined) {
-            newNames.add(newName);
-        }
-    }
-    if (newNames.size === 0) {
-        return null;
-    }
-    if (newNames.size === 1) {
-        return [...newNames][0];
-    }
-    return null; // divergent renames — treat as no consistent rename to avoid misleading the user
-}
-
-function findPropertyRename(psetName, propName) {
-    const state = window.ViewerState;
-    const newNames = new Set();
-    for (const guid in state.modifications) {
-        const newName = state.modifications[guid]?.renamedProperties?.[psetName]?.[propName];
-        if (newName !== undefined) {
-            newNames.add(newName);
-        }
-    }
-    if (newNames.size === 0) {
-        return null;
-    }
-    if (newNames.size === 1) {
-        return [...newNames][0];
-    }
-    return null;
-}
-
-function renderRenameLabel(parent, oldName, newName) {
-    if (!newName) {
-        parent.textContent = oldName;
-        return;
-    }
-    const oldEl = document.createElement('span');
-    oldEl.textContent = oldName;
-    oldEl.className = 'rename-old';
-    const arrow = document.createElement('span');
-    arrow.textContent = ' → ';
-    arrow.className = 'rename-arrow';
-    const newEl = document.createElement('span');
-    newEl.textContent = newName;
-    newEl.className = 'rename-new';
-    parent.appendChild(oldEl);
-    parent.appendChild(arrow);
-    parent.appendChild(newEl);
+    window.tableEditing().filesChanged();
 }
 
 function handoffRowKey(item) {
@@ -302,44 +274,15 @@ function showViewerLinkFeedback(anchorEl, result) {
     }, 2000);
 }
 
-// Aktivace/deaktivace toolbar tlačítka podle výběru.
-function updateView3dSelectionButton() {
-    const btn = document.getElementById('view3dSelectionBtn');
-    if (!btn) {
-        return;
-    }
-    const state = window.ViewerState;
-    btn.disabled = !state.selectedEntities || state.selectedEntities.size === 0;
-}
-
-// =======================
-// ENTITY SELECTION
-// =======================
-
-/** Bar with actions for the selection and the number of edited elements. */
-function updateSelectedCount() {
-    const state = window.ViewerState;
-    const count = state.selectedEntities.size;
-    document.getElementById('selectedCount').textContent = count;
-    document.getElementById('editPanel').classList.toggle('active', count > 0);
-    const edited = Object.keys(state.modifications).length;
-    document.getElementById('exportIfcBtn').disabled = edited === 0;
-    document.getElementById('editCount').textContent = edited > 0 ? `(${edited})` : '';
-    updateView3dSelectionButton();
-}
-
 // Export to window
 window.handleFiles = handleFiles;
 window.removeFile = removeFile;
 window.updateFileList = updateFileList;
 window.combineData = combineData;
+window.collectPropertySets = collectPropertySets;
+window.nameAfter = nameAfter;
 window.updateUI = updateUI;
 window.handoffRowKey = handoffRowKey;
 window.matchesHandoffFilter = matchesHandoffFilter;
-window.findPsetRename = findPsetRename;
-window.findPropertyRename = findPropertyRename;
-window.renderRenameLabel = renderRenameLabel;
-window.updateSelectedCount = updateSelectedCount;
 window.sendRowToViewer = sendRowToViewer;
 window.sendSelectionToViewer = sendSelectionToViewer;
-window.updateView3dSelectionButton = updateView3dSelectionButton;

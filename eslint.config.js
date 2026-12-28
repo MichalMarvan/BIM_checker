@@ -70,7 +70,12 @@ export default [
                 IDSAutoFixModal: 'readonly',
                 // Phase 2: IFC viewer editing correctness
                 IfcExport: 'readonly',
-                applyModificationsToIFC: 'readonly',
+                IfcEditStore: 'readonly',
+                IfcEditDrafts: 'readonly',
+                IfcCellEditor: 'readonly',
+                IfcPropertyPanel: 'readonly',
+                IfcTableSave: 'readonly',
+                IfcTableEditing: 'readonly',
                 // Phase 5: in-app bug report
                 BugReport: 'readonly',
                 // Phase 3a: gzip compression

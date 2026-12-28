@@ -124,7 +124,6 @@ async function _activateProject(projectId) {
     await window.BIMProjects.setActive(projectId);
     window.BIMStorage.setBackend(lf);
     window._currentIDSPath = window._currentIDSName = window._currentIDSFolder = undefined;
-    window._currentIFCPath = window._currentIFCName = window._currentIFCFolder = undefined;
     return true;
 }
 
@@ -152,7 +151,6 @@ function _bindStorageBackendEvents(modalEl) {
                 window.BIMStorage.setBackend(window.BIMStorage.indexedDBBackend);
                 localStorage.setItem('activeBackend', 'indexedDB');
                 window._currentIDSPath = window._currentIDSName = window._currentIDSFolder = undefined;
-                window._currentIFCPath = window._currentIFCName = window._currentIFCFolder = undefined;
             }
             _refreshStorageBackendSection(modalEl);
         });
@@ -249,7 +247,6 @@ function _bindStorageBackendEvents(modalEl) {
             if (wasActive) {
                 window.BIMStorage.setBackend(window.BIMStorage.indexedDBBackend);
                 window._currentIDSPath = window._currentIDSName = window._currentIDSFolder = undefined;
-                window._currentIFCPath = window._currentIFCName = window._currentIFCFolder = undefined;
             }
             _refreshStorageBackendSection(modalEl);
         });

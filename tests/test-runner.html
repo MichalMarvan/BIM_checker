@@ -382,14 +382,7 @@
             'uploadArea','fileInput','columnManagerBtn','filesBtn',
             'searchInput',
             'clearFiltersBtn','exportBtn',
-            'editPanel',
-            'deselectAllBtn','bulkEditBtn','bulkEditCount','bulkEditModal','bulkPsetName',
-            'bulkPropName','bulkValue','addPsetBtn','addPsetCount','addPsetModal',
-            'newPsetName','newPropertyName','newPropName','newPropValue','currentValuesList',
-            'currentValuesSection','renamePsetBtn','renamePsetCount','renamePsetModal',
-            'oldPsetName','newPsetNameRename','renamePropertyBtn','renamePropertyCount',
-            'renamePropertyModal','renamePropPsetName','oldPropertyName','newPropName',
-            'exportIfcBtn','loadFromStorageBtn','storagePickerModal','storageFileTree',
+            'loadFromStorageBtn','storagePickerModal','storageFileTree',
             'selectedFilesCount','tableContainer','loading','spatialTreePanel',
             'spatialTreeContent','spatialTreeOverlay','toggleSpatialTreeBtn','closeSpatialTreeBtn'
         ];
@@ -399,17 +392,6 @@
                 el.id = id;
                 el.style.display = 'none';
                 document.body.appendChild(el);
-            }
-        });
-        // Replace div stubs with select elements where needed
-        ['bulkPsetName',
-         'bulkPropName','renamePropPsetName'].forEach(function(id) {
-            var el = document.getElementById(id);
-            if (el && el.tagName !== 'SELECT') {
-                var sel = document.createElement('select');
-                sel.id = id;
-                sel.style.display = 'none';
-                el.parentNode.replaceChild(sel, el);
             }
         });
         // Stub ViewerState for viewer-init.js top-level access
@@ -447,6 +429,10 @@
     <script src="../assets/js/ifc/table/columns.js"></script>
     <script src="../assets/js/ifc/table/rows.js"></script>
     <script src="../assets/js/ifc/table/grid.js"></script>
+    <script src="../assets/js/ifc/table/edit-store.js"></script>
+    <script src="../assets/js/ifc/table/edit-drafts.js"></script>
+    <script src="../assets/js/ifc/table/cell-editor.js"></script>
+    <script src="../assets/js/ifc/table/property-panel.js"></script>
     <script src="../assets/js/ifc/table/compare.js"></script>
     <script src="../assets/js/ifc/viewer-init.js"></script>
     <script src="../assets/js/vendor/xlsx.full.min.js"></script>
@@ -529,6 +515,7 @@
     <script src="test-suites/ifc-export.test.js"></script>
     <script src="test-suites/ifc-viewer-modifications.test.js"></script>
     <script src="test-suites/ifc-table-edit.test.js"></script>
+    <script src="test-suites/ifc-table-store.test.js"></script>
     <script src="test-suites/ifc-table-model.test.js"></script>
     <script src="test-suites/ifc-table-compare.test.js"></script>
     <script src="test-suites/error-handler-buffer.test.js"></script>

@@ -181,7 +181,7 @@
             <div class="controls" id="controls">
                 <div class="table-bar">
                     <button type="button" class="btn btn-secondary" id="filesBtn" aria-expanded="false" data-i18n="viewer.table.files">Soubory</button>
-                    <button type="button" class="btn btn-secondary" id="toggleSpatialTreeBtn" data-i18n="viewer.spatialTree">Stromová struktura</button>
+                    <button type="button" class="btn btn-secondary" id="toggleSpatialTreeBtn" title="Stromová struktura" data-i18n-title="viewer.spatialTree" data-i18n="viewer.table.tree">Strom</button>
                     <input type="text" id="searchInput" data-i18n-placeholder="viewer.search" placeholder="Hledat... (text, /regex/, nebo Sloupec /regex/)" class="control-input">
                     <select id="kindSelect" class="control-select" data-i18n-aria-label="viewer.table.kind" aria-label="Co zobrazit">
                         <option value="elements" data-i18n="viewer.table.kindElements">Prvky</option>
@@ -196,8 +196,12 @@
                     <button type="button" class="btn btn-secondary" id="clearFiltersBtn" data-i18n="viewer.clearFilters">Vymazat filtry</button>
                     <span class="table-bar__gap"></span>
                     <span class="table-bar__count" id="tableCount" role="status"></span>
+                    <button type="button" class="btn btn-secondary" id="panelBtn" aria-expanded="false" aria-controls="propertyPanel"><span data-i18n="viewer.edit.panel">Vlastnosti</span> <span id="panelCount"></span></button>
+                    <button type="button" class="btn btn-secondary table-bar__icon" id="undoBtn" disabled title="Zpět (Ctrl+Z)" data-i18n-title="viewer.edit.undo" aria-label="Zpět" data-i18n-aria-label="viewer.edit.undo">↶</button>
+                    <button type="button" class="btn btn-secondary table-bar__icon" id="redoBtn" disabled title="Znovu (Ctrl+Y)" data-i18n-title="viewer.edit.redo" aria-label="Znovu" data-i18n-aria-label="viewer.edit.redo">↷</button>
                     <button type="button" class="btn btn-secondary" id="exportBtn" data-i18n="btn.export">Export CSV</button>
-                    <button type="button" class="btn btn-primary" id="exportIfcBtn" disabled><span data-i18n="viewer.exportIfc">Uložit upravený IFC</span> <span id="editCount"></span></button>
+                    <button type="button" class="btn btn-secondary" id="changesBtn" disabled><span data-i18n="viewer.edit.changes">Změny</span> <span id="editCount"></span></button>
+                    <button type="button" class="btn btn-primary" id="exportIfcBtn" disabled data-i18n="viewer.exportIfc">Uložit IFC</button>
                 </div>
                 <div class="compare-bar">
                     <button type="button" class="btn btn-secondary" id="compareCloseBtn" data-i18n="viewer.compare.back">← Zpět na tabulku</button>
@@ -211,21 +215,25 @@
                 </div>
                 <details class="compare-aside" id="compareAside" hidden><summary data-i18n="viewer.compare.alone">Jen v jednom souboru</summary></details>
                 <div class="table-chips" id="filterChips"></div>
+                <div id="draftNotice"></div>
                 <div class="common-bar" id="commonBar" hidden></div>
             </div>
 
-            <div class="edit-panel" id="editPanel">
-                <span><span data-i18n="viewer.selected">Vybráno</span>: <strong id="selectedCount">0</strong></span>
-                <button type="button" class="btn btn-primary" id="bulkEditBtn" data-i18n="viewer.bulkEdit">Upravit hodnotu</button>
-                <button type="button" class="btn btn-secondary" id="addPsetBtn" data-i18n="viewer.addPset">Přidat vlastnost</button>
-                <button type="button" class="btn btn-secondary" id="renamePsetBtn" data-i18n="viewer.renamePset">Přejmenovat PropertySet</button>
-                <button type="button" class="btn btn-secondary" id="renamePropertyBtn" data-i18n="viewer.renameProperty">Přejmenovat Property</button>
-                <button type="button" class="btn btn-secondary" id="view3dSelectionBtn" data-i18n="viewer.show3dSelection">Zobrazit výběr ve 3D</button>
-                <button type="button" class="btn btn-secondary" id="deselectAllBtn" data-i18n="viewer.deselectAll">Zrušit výběr</button>
-            </div>
             <span class="view3d-status" id="view3dStatus" aria-live="polite"></span>
 
-            <section class="table-container" id="tableContainer" aria-label="IFC" data-i18n-aria-label="viewer.title"></section>
+            <div class="table-area" id="tableArea">
+                <section class="table-container" id="tableContainer" aria-label="IFC" data-i18n-aria-label="viewer.title"></section>
+                <aside class="property-panel" id="propertyPanel" aria-label="Vlastnosti vybraných prvků" data-i18n-aria-label="viewer.edit.panelTitle" hidden>
+                    <div class="property-panel__head">
+                        <strong><span data-i18n="viewer.edit.chosen">Vybráno</span>: <span id="selectedCount">0</span></strong>
+                        <button type="button" class="btn btn-secondary" id="view3dSelectionBtn" data-i18n="viewer.edit.in3d">Ve 3D</button>
+                        <button type="button" class="btn btn-secondary" id="deselectAllBtn" data-i18n="viewer.deselectAll">Zrušit výběr</button>
+                        <button type="button" class="property-panel__close" id="panelCloseBtn" aria-label="Zavřít panel" data-i18n-aria-label="viewer.edit.closePanel">×</button>
+                    </div>
+                    <div class="property-panel__body" id="propertyPanelBody"></div>
+                </aside>
+            </div>
+            <p class="edit-status" id="editStatus" role="status"></p>
             <p class="table-empty" id="tableEmpty" data-i18n="viewer.noData" hidden></p>
             <section class="table-container compare-container" id="compareContainer" aria-label="Porovnání souborů" data-i18n-aria-label="viewer.compare.open"></section>
             <p class="table-empty compare-empty" id="compareEmpty"></p>
@@ -285,40 +293,16 @@
     <div class="spatial-tree-overlay" id="spatialTreeOverlay"></div>
 
     <!-- Modals -->
-    <div id="bulkEditModal" class="modal-overlay">
-        <div class="modal-container">
+    <div id="changesModal" class="modal-overlay">
+        <div class="modal-container changes">
             <div class="modal-header">
-                <h2 data-i18n="viewer.bulkEditPset"></h2>
-                <button type="button" class="modal-close" onclick="closeBulkEditModal()">&times;</button>
+                <h2 data-i18n="viewer.edit.changesTitle">Přehled změn</h2>
+                <button type="button" class="modal-close">&times;</button>
             </div>
-            <div class="modal-body">
-                <div class="form-group">
-                    <label for="bulkPsetName" data-i18n="parser.facet.propertySet"></label>
-                    <select id="bulkPsetName">
-                        <option value="" data-i18n="viewer.selectPset"></option>
-                    </select>
-                </div>
-                <div class="form-group">
-                    <label for="bulkPropName" data-i18n="parser.facet.property"></label>
-                    <select id="bulkPropName" disabled>
-                        <option value="" data-i18n="viewer.selectProp"></option>
-                    </select>
-                </div>
-                <div id="currentValuesSection" class="current-values-section" style="display: none;">
-                    <h4 data-i18n="viewer.currentValues"></h4>
-                    <div id="currentValuesList"></div>
-                </div>
-                <div class="form-group">
-                    <label for="bulkValue" data-i18n="viewer.newValue"></label>
-                    <input type="text" id="bulkValue" data-i18n-placeholder="viewer.enterNewValue">
-                </div>
-                <p class="modal-info-text">
-                    <span data-i18n="viewer.bulkEditInfo"></span> <span id="bulkEditCount" class="count-highlight">0</span> <span data-i18n="viewer.entities"></span>.
-                </p>
-            </div>
+            <div class="modal-body" id="changesBody"></div>
             <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" onclick="closeBulkEditModal()" data-i18n="btn.cancel"></button>
-                <button type="button" class="btn btn-warning" onclick="applyBulkEdit()" data-i18n="viewer.applyChanges"></button>
+                <button type="button" class="btn btn-secondary" id="changesRevertAll" data-i18n="viewer.edit.revertAll">Vrátit vše</button>
+                <button type="button" class="btn btn-primary" id="changesSave" data-i18n="viewer.exportIfc">Uložit IFC</button>
             </div>
         </div>
     </div>
@@ -346,98 +330,6 @@
         </div>
     </div>
 
-    <div id="addPsetModal" class="modal-overlay">
-        <div class="modal-container">
-            <div class="modal-header">
-                <h2 data-i18n="viewer.addPset"></h2>
-                <button type="button" class="modal-close" onclick="closeAddPsetModal()">&times;</button>
-            </div>
-            <div class="modal-body">
-                <div class="form-group">
-                    <label for="newPsetName" data-i18n="viewer.newPsetName"></label>
-                    <input type="text" id="newPsetName" data-i18n-placeholder="viewer.examplePsetName">
-                </div>
-                <div class="form-group">
-                    <label for="newPropName" data-i18n="viewer.newPropName"></label>
-                    <input type="text" id="newPropName" data-i18n-placeholder="viewer.examplePropName">
-                </div>
-                <div class="form-group">
-                    <label for="newPropValue" data-i18n="parser.facet.value"></label>
-                    <input type="text" id="newPropValue" data-i18n-placeholder="viewer.enterValue">
-                </div>
-                <p class="modal-info-text">
-                    <span data-i18n="viewer.addPsetInfo"></span> <span id="addPsetCount" class="count-highlight">0</span> <span data-i18n="viewer.entities"></span>.
-                </p>
-            </div>
-            <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" onclick="closeAddPsetModal()" data-i18n="btn.cancel"></button>
-                <button type="button" class="btn btn-success" onclick="applyAddPset()" data-i18n="viewer.add"></button>
-            </div>
-        </div>
-    </div>
-
-    <div id="renamePsetModal" class="modal-overlay">
-        <div class="modal-container">
-            <div class="modal-header">
-                <h2 data-i18n="viewer.renamePset"></h2>
-                <button type="button" class="modal-close" onclick="closeRenamePsetModal()">&times;</button>
-            </div>
-            <div class="modal-body">
-                <div class="form-group">
-                    <label for="oldPsetName" data-i18n="viewer.oldPsetName"></label>
-                    <select id="oldPsetName" class="form-select">
-                        <option value="" data-i18n="viewer.selectPset"></option>
-                    </select>
-                </div>
-                <div class="form-group">
-                    <label for="newPsetNameRename" data-i18n="viewer.newPsetName"></label>
-                    <input type="text" id="newPsetNameRename" data-i18n-placeholder="viewer.exampleCustomPset">
-                </div>
-                <p class="modal-info-text">
-                    <span data-i18n="viewer.renamePsetInfo"></span> <span id="renamePsetCount" class="count-highlight">0</span> <span data-i18n="viewer.entities"></span>.
-                </p>
-            </div>
-            <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" onclick="closeRenamePsetModal()" data-i18n="btn.cancel"></button>
-                <button type="button" class="btn btn-info" onclick="applyPsetRename()" data-i18n="viewer.rename"></button>
-            </div>
-        </div>
-    </div>
-
-    <div id="renamePropertyModal" class="modal-overlay">
-        <div class="modal-container">
-            <div class="modal-header">
-                <h2 data-i18n="viewer.renameProperty"></h2>
-                <button type="button" class="modal-close" onclick="closeRenamePropertyModal()">&times;</button>
-            </div>
-            <div class="modal-body">
-                <div class="form-group">
-                    <label for="renamePropPsetName" data-i18n="parser.facet.propertySet"></label>
-                    <select id="renamePropPsetName" onchange="updatePropertyDropdown()" class="form-select">
-                        <option value="" data-i18n="viewer.selectPset"></option>
-                    </select>
-                </div>
-                <div class="form-group">
-                    <label for="oldPropertyName" data-i18n="viewer.oldPropName"></label>
-                    <select id="oldPropertyName" class="form-select" onchange="updatePropertyValuesList()" disabled>
-                        <option value="" data-i18n="viewer.selectProp"></option>
-                    </select>
-                    <div id="renamePropValuesList" class="rename-prop-values-list" style="display:none"></div>
-                </div>
-                <div class="form-group">
-                    <label for="newPropertyName" data-i18n="viewer.newPropName"></label>
-                    <input type="text" id="newPropertyName" data-i18n-placeholder="viewer.exampleCustomProp">
-                </div>
-                <p class="modal-info-text">
-                    <span data-i18n="viewer.renamePropInfo"></span> <span id="renamePropertyCount" class="count-highlight">0</span> <span data-i18n="viewer.entities"></span>.
-                </p>
-            </div>
-            <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" onclick="closeRenamePropertyModal()" data-i18n="btn.cancel"></button>
-                <button type="button" class="btn btn-info" onclick="applyPropertyRename()" data-i18n="viewer.rename"></button>
-            </div>
-        </div>
-    </div>
 
     <script src="../assets/js/common/safe-html.js"></script>
     <script src="../assets/js/common/service-registry.js"></script>
@@ -476,6 +368,12 @@
     <script src="../assets/js/ifc/table/grid.js"></script>
     <script src="../assets/js/ifc/table/compare.js"></script>
     <script src="../assets/js/ifc/table/compare-view.js"></script>
+    <script src="../assets/js/ifc/table/edit-store.js"></script>
+    <script src="../assets/js/ifc/table/edit-drafts.js"></script>
+    <script src="../assets/js/ifc/table/save.js"></script>
+    <script src="../assets/js/ifc/table/cell-editor.js"></script>
+    <script src="../assets/js/ifc/table/property-panel.js"></script>
+    <script src="../assets/js/ifc/table/editing.js"></script>
     <script src="../assets/js/ifc/viewer-ui.js"></script>
     <script src="../assets/js/ifc/table/view.js"></script>
     <script src="../assets/js/ifc/viewer-init.js"></script>

@@ -545,6 +545,7 @@ function parsePropertySet(params, entityMap) {
     const parts = splitParams(params);
     const name = unquoteParam(parts[2]) ?? 'Unknown';
     const properties = {};
+    const kinds = {};
 
     if (parts.length > 4) {
         const propIds = parts[4].match(/#\d+/g);
@@ -556,13 +557,48 @@ function parsePropertySet(params, entityMap) {
                     const prop = parseProperty(propEntity, entityMap);
                     if (prop) {
                         properties[prop.name] = prop.value;
+                        const kind = valueKind(propEntity, entityMap);
+                        if (kind) {
+                            kinds[prop.name] = kind;
+                        } else {
+                            delete kinds[prop.name];
+                        }
                     }
                 }
             }
         }
     }
 
+    if (Object.keys(kinds).length > 0) {
+        Object.defineProperty(properties, VALUE_KINDS, { value: kinds });
+    }
     return { name, properties };
+}
+
+/** Hidden part of a property set: what values its properties accept; free text is not mentioned. */
+const VALUE_KINDS = Symbol.for('ifcValueKinds');
+
+/** @returns {'number'|'integer'|'logical'|'special'|'complex'|string[]|null} a list = allowed values, special = more than one value */
+function valueKind({ type, params }, entityMap) {
+    if (type === 'IFCCOMPLEXPROPERTY') {
+        return 'complex';
+    }
+    if (/^IFCPROPERTY(BOUNDED|TABLE|REFERENCE)VALUE$/.test(type)) {
+        return 'special';
+    }
+    const parts = splitParams(params);
+    if (type === 'IFCPROPERTYENUMERATEDVALUE') {
+        const enumeration = entityMap.get(parts[3]?.match(/^#(\d+)$/)?.[1]);
+        return enumeration ? unwrapIfcList(splitParams(enumeration.params)[1]) : null;
+    }
+    const inner = type === 'IFCPROPERTYSINGLEVALUE' && parts[2]?.match(/^IFC\w+\s*\(\s*(.*?)\s*\)$/is)?.[1];
+    if (!inner || inner.startsWith("'")) {
+        return null;
+    }
+    if (/^\.\w+\.$/.test(inner)) {
+        return 'logical';
+    }
+    return /^[+-]?\d+$/.test(inner) ? 'integer' : 'number';
 }
 
 function parseProperty(propEntity, entityMap) {

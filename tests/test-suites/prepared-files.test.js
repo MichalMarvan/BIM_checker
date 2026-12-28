@@ -68,7 +68,19 @@ END-ISO-10303-21;
             print = (print * 31 + char.codePointAt(0)) >>> 0;
         }
         // When this fails: raise TABLE_VERSION in prepared-files.js and write the new pair here.
-        expect(`${files.TABLE_VERSION}:${print}`).toBe('1:1571014247');
+        expect(`${files.TABLE_VERSION}:${print}`).toBe('2:3528838699');
+    });
+
+    it('remembers what values the properties accept, and it survives packing', async () => {
+        const src = IFC.replace('(#41,#42)', '(#41,#42,#44,#45,#46)').replace('ENDSEC;\nEND', `#44=IFCPROPERTYSINGLEVALUE('Volume',$,IFCVOLUMEMEASURE(1.5),$);
+#45=IFCPROPERTYSINGLEVALUE('Count',$,IFCINTEGER(3),$);
+#46=IFCPROPERTYENUMERATEDVALUE('Phase',$,(IFCLABEL('NEW')),#47);
+#47=IFCPROPERTYENUMERATION('PEnum',(IFCLABEL('NEW'),IFCLABEL('OLD')),$);
+ENDSEC;\nEND`);
+        const table = await window.readIfcTable(src);
+        const kinds = ({ data }) => plain(data.find(item => item.entity === 'IFCWALL').propertySets.Pset_Common[Symbol.for('ifcValueKinds')]);
+        expect(kinds(table)).toBe(plain({ LoadBearing: 'logical', Volume: 'number', Count: 'integer', Phase: ['NEW', 'OLD'] }));
+        expect(kinds(files.unpackTable(files.packTable(table)))).toBe(kinds(table));
     });
 
     it('the worker reads the same data', async () => {

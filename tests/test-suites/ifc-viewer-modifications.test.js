@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* Copyright (C) 2025 Michal Marvan */
-// Tests applyModificationsToIFC behavior using synthetic IFC strings.
+// Tests IfcExport behavior using synthetic IFC strings.
 
 const SYNTHETIC_IFC_BASE = `ISO-10303-21;
 HEADER;
@@ -24,21 +24,14 @@ const SYNTHETIC_IFC_WITH_PSET = SYNTHETIC_IFC_BASE + `
 ENDSEC;
 END-ISO-10303-21;`;
 
+const writeEdits = (content, modifications) => window.IfcExport.applyChanges(content,
+    Object.entries(modifications).map(([guid, changes]) => ({ guid, changes }))).content;
+
 // =============================================================================
 // CASE B: add-prop handler (Task 8)
 // =============================================================================
-describe('applyModificationsToIFC case B (add-prop)', () => {
-    function setupViewerState() {
-        window.ViewerState = {
-            allData: [
-                { guid: 'guid-A', fileName: 'test.ifc', propertySets: { 'Pset_WallCommon': { FireRating: 'EI60', LoadBearing: 'TRUE' } } },
-                { guid: 'guid-B', fileName: 'test.ifc', propertySets: {} }
-            ]
-        };
-    }
-
+describe('IfcExport case B (add-prop)', () => {
     it('case B: adds new property entity AND extends existing pset HasProperties', () => {
-        setupViewerState();
         const modifications = {
             'guid-A': {
                 'Pset_WallCommon': {
@@ -46,7 +39,7 @@ describe('applyModificationsToIFC case B (add-prop)', () => {
                 }
             }
         };
-        const result = window.applyModificationsToIFC(SYNTHETIC_IFC_WITH_PSET, modifications, 'test.ifc');
+        const result = writeEdits(SYNTHETIC_IFC_WITH_PSET, modifications);
 
         // New property entity created
         expect(result.includes("IFCPROPERTYSINGLEVALUE('IsExternal'")).toBe(true);
@@ -64,7 +57,6 @@ describe('applyModificationsToIFC case B (add-prop)', () => {
     });
 
     it('case B multi-prop: 2 new properties end up in same pset HasProperties', () => {
-        setupViewerState();
         const modifications = {
             'guid-A': {
                 'Pset_WallCommon': {
@@ -73,7 +65,7 @@ describe('applyModificationsToIFC case B (add-prop)', () => {
                 }
             }
         };
-        const result = window.applyModificationsToIFC(SYNTHETIC_IFC_WITH_PSET, modifications, 'test.ifc');
+        const result = writeEdits(SYNTHETIC_IFC_WITH_PSET, modifications);
 
         const psetLine = result.split('\n').find(l => l.includes("IFCPROPERTYSET('pset-guid-A'"));
         const tupleMatch = psetLine.match(/\(([^()]+)\)\s*\)\s*;/);
@@ -85,7 +77,7 @@ describe('applyModificationsToIFC case B (add-prop)', () => {
 // =============================================================================
 // CASE A: in-place edit regression (Task 9)
 // =============================================================================
-describe('applyModificationsToIFC case A (edit)', () => {
+describe('IfcExport case A (edit)', () => {
     it('case A: in-place value update, no new pset entities', () => {
         window.ViewerState = {
             allData: [
@@ -99,7 +91,7 @@ describe('applyModificationsToIFC case A (edit)', () => {
                 }
             }
         };
-        const result = window.applyModificationsToIFC(SYNTHETIC_IFC_WITH_PSET, modifications, 'test.ifc');
+        const result = writeEdits(SYNTHETIC_IFC_WITH_PSET, modifications);
         // Updated value present
         expect(result.includes("IFCLABEL('EI120')")).toBe(true);
         // Old value gone
@@ -113,7 +105,7 @@ describe('applyModificationsToIFC case A (edit)', () => {
 // =============================================================================
 // CASE C: create-pset regression (Task 9)
 // =============================================================================
-describe('applyModificationsToIFC case C (create-pset)', () => {
+describe('IfcExport case C (create-pset)', () => {
     it('case C: creates new isolated pset + property + rel for element with no pset', () => {
         window.ViewerState = {
             allData: [
@@ -128,7 +120,7 @@ describe('applyModificationsToIFC case C (create-pset)', () => {
                 }
             }
         };
-        const result = window.applyModificationsToIFC(SYNTHETIC_IFC_WITH_PSET, modifications, 'test.ifc');
+        const result = writeEdits(SYNTHETIC_IFC_WITH_PSET, modifications);
         // Two IFCPROPERTYSET entities: original (#100) + new isolated one for guid-B
         const psetCount = (result.match(/IFCPROPERTYSET\(/g) || []).length;
         expect(psetCount).toBe(2);
@@ -140,7 +132,7 @@ describe('applyModificationsToIFC case C (create-pset)', () => {
 // =============================================================================
 // QTO PRESERVATION (Task 10)
 // =============================================================================
-describe('applyModificationsToIFC qto preservation', () => {
+describe('IfcExport qto preservation', () => {
     const SYNTHETIC_IFC_WITH_QTO = SYNTHETIC_IFC_BASE + `
 #10=IFCWALL('guid-A',$,'Wall_001',$,$,$,$,$,$);
 #100=IFCELEMENTQUANTITY('qto-guid',$,'BaseQuantities',$,$,(#200));
@@ -162,7 +154,7 @@ END-ISO-10303-21;`;
                 }
             }
         };
-        const result = window.applyModificationsToIFC(SYNTHETIC_IFC_WITH_QTO, modifications, 'test.ifc');
+        const result = writeEdits(SYNTHETIC_IFC_WITH_QTO, modifications);
         // New entity is IFCQUANTITYLENGTH, NOT IFCPROPERTYSINGLEVALUE
         expect(result.includes("IFCQUANTITYLENGTH('Width'")).toBe(true);
         expect(result.includes("IFCPROPERTYSINGLEVALUE('Width'")).toBe(false);

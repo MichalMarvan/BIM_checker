@@ -29,6 +29,10 @@ All notable changes to this project will be documented in this file.
 - **IFC table:** Escape in a cell really cancels the edit (the cancelled value used to be written to the exported IFC), numbers are sorted by size, and the page warns before it is closed with unsaved edits
 
 ### Added
+- **IFC table, editing:** a panel shows the properties of all selected elements and changes them at once, optionally only where nothing is filled in; properties and whole sets can be added, renamed and deleted
+- IFC table: undo and redo, an overview of changes where each one can be reverted, and saving of all changed files at once
+- IFC table: unfinished edits stay in the browser and are offered when the file is opened again
+- IFC table: a value that does not match the type of the property is marked before saving; an added property gets the type it has at other elements
 - IFC files uploaded on the home page are prepared in the background, so the IFC table and the 3D viewer open them without reading the whole file again; the state is shown next to each file
 - IDS validation of large files is faster: only elements a specification can select are read
 - **Files over 512 MB** open also in the validator, the IFC table and its export

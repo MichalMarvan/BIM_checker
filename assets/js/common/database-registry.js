@@ -12,6 +12,7 @@
         legacyIfcCache: Object.freeze({ name: 'bim_checker_ifc_cache', version: 2, kind: 'cache', owner: 'ifc-table' }),
         modelCache: Object.freeze({ name: 'bim-model-cache', version: 1, kind: 'cache', owner: '3d-viewer' }),
         preparedFiles: Object.freeze({ name: 'bim_checker_prepared', version: 1, kind: 'cache', owner: 'storage' }),
+        tableDrafts: Object.freeze({ name: 'bim_checker_table_drafts', version: 1, kind: 'user-data', owner: 'ifc-table' }),
         viewerState: Object.freeze({ name: 'bim-viewer-state', version: 1, kind: 'user-data', owner: '3d-viewer' }),
         schedules: Object.freeze({ name: 'bim_ai_viewer_schedules', version: 1, kind: 'user-data', owner: '3d-viewer' }),
         ragIndex: Object.freeze({ name: 'bim_ai_viewer_rag', version: 1, kind: 'cache', owner: '3d-ai' }),

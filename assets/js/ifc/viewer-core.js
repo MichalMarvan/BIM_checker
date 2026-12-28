@@ -11,14 +11,10 @@
 class VirtualArray {
     constructor() {
         this.arrays = [];
-        // Bumped on every content change so derived lookups (see findViewerEntityByKey)
-        // can cache an index and rebuild only when the data actually changes.
-        this.version = 0;
     }
 
     setArrays(arrays) {
         this.arrays = arrays;
-        this.version++;
     }
 
     get length() {
@@ -120,7 +116,6 @@ const ViewerState = {
     // Edits
     selectedEntities: new Set(),
     modifications: {},
-    editingCell: null,
     handoffFilter: null,
     handoffRowKeys: new Set(),
 
@@ -211,42 +206,6 @@ function viewerEntityKey(itemOrFileName, fileId, guid, ifcId) {
         ? `guid:${String(resolvedGuid).toLowerCase()}`
         : `express:${String(resolvedIfcId ?? '')}`;
     return `${viewerFileKey(resolvedFileName, resolvedFileId)}|||${entityPart}`;
-}
-
-let _entityKeyIndex = null;
-let _entityKeyIndexVersion = -1;
-let _entityKeyIndexData = null;
-
-function findViewerEntityByKey(key) {
-    const state = window.ViewerState || ViewerState;
-    const allData = state.allData;
-    // Rebuild the index only when the underlying data changes; without this the old
-    // code did two full Array.from copies per call, so bulk operations over the
-    // selection were O(selected × entities) with a fresh array each iteration.
-    if (_entityKeyIndex === null || _entityKeyIndexData !== allData || _entityKeyIndexVersion !== allData.version) {
-        _entityKeyIndex = new Map();
-        _entityKeyIndexData = allData;
-        _entityKeyIndexVersion = allData.version;
-        allData.forEach(item => {
-            const composite = viewerEntityKey(item);
-            if (!_entityKeyIndex.has(composite)) {
-                _entityKeyIndex.set(composite, item);
-            }
-            if (item.guid && !_entityKeyIndex.has(item.guid)) {
-                _entityKeyIndex.set(item.guid, item);
-            }
-        });
-    }
-    return _entityKeyIndex.get(key) || null;
-}
-
-function getViewerModification(item) {
-    if (!item) {
-        return null;
-    }
-    return ViewerState.modifications[viewerEntityKey(item)]
-        || (item.guid ? ViewerState.modifications[item.guid] : null)
-        || null;
 }
 
 // =======================
@@ -363,8 +322,6 @@ window.updateProgress = updateProgress;
 window.readFileAsync = readFileAsync;
 window.viewerFileKey = viewerFileKey;
 window.viewerEntityKey = viewerEntityKey;
-window.findViewerEntityByKey = findViewerEntityByKey;
-window.getViewerModification = getViewerModification;
 window.initIFCCache = initIFCCache;
 window.storeIFCContent = storeIFCContent;
 window.keepOriginal = keepOriginal;

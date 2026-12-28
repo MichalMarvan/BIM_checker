@@ -70,7 +70,7 @@ Změřeno na D214_SO112201 a D214_SO112402: `IfcCZElement` je vyplněný u všec
 - **Panel** ukazuje vlastnosti vybraných prvků po sadách. Různé hodnoty hlásí jako „různé: 3“ a po rozbalení je vypíše s počty. Zápis platí pro všechny vybrané.
 - Volba „jen kde není vyplněno“ chrání hodnoty, které už někdo zadal.
 - Vlastnost nebo celou sadu jde u vybraných prvků smazat. Zápis do IFC se o to rozšíří: sdílená sada se u ostatních prvků nezmění a prázdná sada i její vazba se odstraní. Smazání je vidět v přehledu změn a jde vrátit.
-- „Přidat vlastnost“ nabízí názvy z načtených souborů a z oficiálních šablon buildingSMART. Přejmenování sady a vlastnosti je v nabídce u názvu.
+- „Přidat vlastnost“ nabízí názvy z načtených souborů. Oficiální šablony buildingSMART (28. 12. 2026) počkají na prověření licence, v projektu zatím nejsou. Přejmenování sady a vlastnosti je v nabídce u názvu.
 - Klávesy: šipky, Shift + šipky, Ctrl+C, Ctrl+V bloku z Excelu, Ctrl+D vyplnit dolů, Ctrl+Z a Ctrl+Y.
 - Vložení větší než vybraná oblast nebo mimo upravitelné sloupce se před zápisem ukáže k potvrzení.
 - Text zapsaný do čísla nebo hodnota mimo výčet se označí hned v buňce. Zápis do IFC ji totiž neodmítne, ale změní typ vlastnosti; dnes se to děje bez upozornění. Zapsat ji jde i tak, přehled změn na ni upozorní.
@@ -87,14 +87,16 @@ Moduly v `assets/js/ifc/table/`, každý jde testovat samostatně:
 | Modul | Úkol | Závisí na |
 |---|---|---|
 | `edit-store.js` | jediné místo pro změny; krok zpět a vpřed; seznam změn | – |
+| `editing.js` | spojuje úpravy se stránkou: panel, krok zpět, přehled změn, uložení | všechny ostatní |
+| `cell-editor.js` | pole pro psaní v buňce | – |
+| `save.js` | zápis změn do IFC, stažení nebo uložení do složky | `IfcExport` |
 | `edit-drafts.js` | rozdělaná práce v IndexedDB podle souboru a otisku obsahu | `edit-store` |
 | `columns.js` | vyplněnost, společné hodnoty, zástupná slova, uložená rozložení | – |
 | `rows.js` | druh řádků, hledání, filtry, řazení, skupiny | `columns`, `values` |
 | `grid.js` | kreslení viditelné části, klávesy, výběr, schránka | jen vstupní data a události |
 | `property-panel.js` | společné vlastnosti výběru a hromadný zápis | `edit-store`, `columns` |
-| `changes-dialog.js` | přehled změn a uložení | `edit-store`, `IfcExport` |
 
-- **Zápis do IFC zůstává.** `edit-store` vydává stejný tvar změn, jaký dnes čte `IfcExport.applyChanges`.
+- **Zápis do IFC zůstává** a rozšířil se o mazání (hodnota `null`). `edit-store` vydává přímo tvar, který čte `IfcExport.applyChanges`; prvek určuje číslem záznamu, protože GUID může být v souboru dvakrát. Přidaná vlastnost dostane stejný typ, jaký má u ostatních prvků.
 - Parser navíc předá typ hodnoty, jinak se nemění.
 - `ViewerState` zůstane jako most pro předání do 3D vieweru, strom a nastavení AI, dokud se nepřepojí.
 - Zobrazení nikdy nemění data prvků přímo; hodnotu buňky skládá z původní hodnoty a změny. Díky tomu jde krok zpět i přehled „původní → nová“.

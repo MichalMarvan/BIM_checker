@@ -27,20 +27,9 @@ END-ISO-10303-21;
     const REL_A = `#300=IFCRELDEFINESBYPROPERTIES('rel-guid',#5,$,$,(#10),#100);`;
     const REL_AB = `#300=IFCRELDEFINESBYPROPERTIES('rel-guid',#5,$,$,(#10,#11),#100);`;
 
-    function run(content, modifications) {
-        const saved = window.ViewerState;
-        window.ViewerState = {
-            allData: [
-                { guid: 'guid-A', fileName: 't.ifc', propertySets: {} },
-                { guid: 'guid-B', fileName: 't.ifc', propertySets: {} }
-            ]
-        };
-        try {
-            return window.applyModificationsToIFC(content, modifications, 't.ifc');
-        } finally {
-            window.ViewerState = saved;
-        }
-    }
+    const write = (content, modifications) => window.IfcExport.applyChanges(content,
+        Object.entries(modifications).map(([guid, changes]) => ({ guid, changes })));
+    const run = (content, modifications) => write(content, modifications).content;
 
     function singleValue(value) {
         return ifc(`${PSET}\n#200=IFCPROPERTYSINGLEVALUE('P',$,${value},$);\n${REL_A}`);
@@ -277,6 +266,93 @@ END-ISO-10303-21;
             const out = run(src, { 'guid-A': { Pset_X: { P: 'new' } } });
             expect(out.includes("#200=IFCPROPERTYSINGLEVALUE('P',$,IFCLABEL('old'),$);")).toBe(true);
             expect(readBack(out)['guid-A'].Pset_X.P).toBe('new');
+        });
+    });
+
+    describe('deleting', () => {
+        const VALUES = `#200=IFCPROPERTYSINGLEVALUE('P',$,IFCLABEL('old'),$);\n#201=IFCPROPERTYSINGLEVALUE('Q',$,IFCLABEL('q'),$);`;
+        const TWO = PSET.replace('(#200)', '(#200,#201)');
+        const without = (out, ...ids) => ids.every(id => !new RegExp(`#${id}(?!\\d)`).test(out));
+
+        it('takes a property out of the set and out of the file', () => {
+            const out = run(ifc(`${TWO}\n${VALUES}\n${REL_A}`), { 'guid-A': { Pset_X: { P: null } } });
+            expect(JSON.stringify(readBack(out)['guid-A'])).toBe('{"Pset_X":{"Q":"q"}}');
+            expect(without(out, 200)).toBe(true);
+            expect(out).toBe(ifc(`${PSET.replace('#200', '#201')}\n${VALUES.split('\n')[1]}\n${REL_A}`));
+        });
+
+        it('takes an emptied set away with its relation, and only that', () => {
+            const out = run(ifc(`${TWO}\n${VALUES}\n${REL_A}`), { 'guid-A': { Pset_X: { P: null, Q: null } } });
+            expect(out).toBe(ifc('').replace('\n\nENDSEC', '\nENDSEC'));
+        });
+
+        it('leaves a shared set to the others', () => {
+            const src = ifc(`${TWO}\n${VALUES}\n${REL_AB}`);
+            const all = run(src, { 'guid-A': { Pset_X: { P: null, Q: null } } });
+            expect(all).toBe(ifc(`${TWO}\n${VALUES}\n${REL_AB.replace('(#10,#11)', '(#11)')}`));
+            const one = readBack(run(src, { 'guid-A': { Pset_X: { P: null } } }));
+            expect(JSON.stringify([one['guid-A'].Pset_X, one['guid-B'].Pset_X])).toBe('[{"Q":"q"},{"P":"old","Q":"q"}]');
+        });
+
+        it('takes a set away from a type', () => {
+            const type = `#20=IFCWALLTYPE('type-guid',#5,'T',$,$,(#100),$,$,$,.STANDARD.);`;
+            const out = run(ifc(`${PSET}\n${VALUES.split('\n')[0]}\n${type}`), { 'type-guid': { Pset_X: { P: null } } });
+            expect(out).toBe(ifc(type.replace('(#100)', '$')));
+        });
+
+        it('keeps the other sets of one relation', () => {
+            const src = ifc(`${PSET}\n#101=IFCPROPERTYSET('pset2',#5,'Pset_Y',$,(#201));\n${VALUES}
+#300=IFCRELDEFINESBYPROPERTIES('rel-guid',#5,$,$,(#10,#11),IFCPROPERTYSETDEFINITIONSET((#100,#101)));`);
+            const out = run(src, { 'guid-A': { Pset_X: { P: null } } });
+            const relations = out.split('\n').filter(line => line.includes('IFCRELDEFINESBYPROPERTIES')).map(line => line.replace(/'[^']*'/, ''));
+            expect(JSON.stringify(relations)).toBe(JSON.stringify([
+                '#300=IFCRELDEFINESBYPROPERTIES(,#5,$,$,(#11),IFCPROPERTYSETDEFINITIONSET((#100,#101)));',
+                '#301=IFCRELDEFINESBYPROPERTIES(,#5,$,$,(#10),IFCPROPERTYSETDEFINITIONSET((#101)));'
+            ]));
+            const both = run(src, { 'guid-A': { Pset_X: { P: null } }, 'guid-B': { Pset_X: { P: null } } });
+            expect(both.includes('IFCPROPERTYSETDEFINITIONSET((#101))')).toBe(true);
+            expect(without(both, 100, 200)).toBe(true);
+        });
+
+        it('keeps records that something else points to', () => {
+            const src = ifc(`${PSET}\n${VALUES.split('\n')[0]}\n${REL_A}\n#400=IFCEXTERNALREFERENCERELATIONSHIP($,$,#401,(#200));\n#401=IFCCLASSIFICATIONREFERENCE($,'x',$,$,$,$);`);
+            const out = run(src, { 'guid-A': { Pset_X: { P: null } } });
+            expect(out.includes('#200=')).toBe(true);
+            expect(without(out, 100, 300)).toBe(true);
+            const classified = run(src.replace(/#400.*\n/, "#400=IFCRELASSOCIATESCLASSIFICATION('x',#5,$,$,(#100),#401);\n"), { 'guid-A': { Pset_X: { P: null } } });
+            expect(classified.includes('#100=') && classified.includes('#200=')).toBe(true);
+            expect(without(classified, 300)).toBe(true);
+        });
+
+        it('gives the name of a deleted property to another one', () => {
+            const out = run(ifc(`${TWO}\n${VALUES}\n${REL_A}`), { 'guid-A': { Pset_X: { P: null }, renamedProperties: { Pset_X: { Q: 'P' } } } });
+            expect(JSON.stringify(readBack(out)['guid-A'])).toBe('{"Pset_X":{"P":"q"}}');
+        });
+
+        it('says when there was nothing to delete', () => {
+            expect(write(ifc(''), { 'guid-A': { Pset_X: { P: null } } }).skipped[0].reason).toBe('not-found');
+        });
+    });
+
+    describe('type of the value', () => {
+        it('an added property has the type the same one has elsewhere', () => {
+            const src = value => ifc(`${PSET}\n#200=IFCPROPERTYSINGLEVALUE('P',$,${value},$);\n${REL_A}`);
+            const added = (value, text) => run(src(value), { 'guid-B': { Pset_X: { P: text } } }).split('\n').find(line => /^#30\d=IFCPROPERTYS/.test(line));
+            expect(added("IFCIDENTIFIER('5')", '7')).toBe("#301=IFCPROPERTYSINGLEVALUE('P',$,IFCIDENTIFIER('7'),$);");
+            expect(added('IFCVOLUMEMEASURE(1.5)', '2,5')).toBe("#301=IFCPROPERTYSINGLEVALUE('P',$,IFCVOLUMEMEASURE(2.5),$);");
+        });
+
+        it('reports a value that changes the type', () => {
+            const { retyped } = write(singleValue('IFCREAL(1.5)'), { 'guid-A': { Pset_X: { P: 'asi 2' } } });
+            expect(JSON.stringify(retyped)).toBe(JSON.stringify([{ guid: 'guid-A', pset: 'Pset_X', property: 'P', from: 'IFCREAL', to: 'IFCLABEL' }]));
+            expect(write(singleValue('IFCREAL(1.5)'), { 'guid-A': { Pset_X: { P: '2' } } }).retyped.length).toBe(0);
+        });
+
+        it('tells beforehand which values do not fit', () => {
+            const { misfit } = window.IfcExport;
+            const results = [['number', '1,5'], ['number', 'x'], ['integer', '2'], ['integer', '2.5'], ['logical', 'ano'], ['logical', 'TRUE'],
+                [['A', 'B'], 'A, B'], [['A', 'B'], 'C'], ['complex', 'x'], ['special', 'x'], [undefined, 'x'], ['number', '']].map(args => misfit(...args));
+            expect(JSON.stringify(results)).toBe('[null,"retype",null,"retype","retype",null,null,"retype","refused","retype",null,null]');
         });
     });
 

@@ -36,6 +36,7 @@
     };
     let grid = null;
     let compareView = null;
+    let editing = null;
 
     /** make('button', { className, onclick… }, ...children) */
     function make(tag, props = {}, ...children) {
@@ -108,28 +109,35 @@
     /** @param {string[]} [keep]  columns that stay in the table even when they became the same for all */
     function showColumns(rows, keep = []) {
         view.info = Columns.describe(view.items, view.arranged);
-        const edited = new Set(Object.values(window.ViewerState.modifications).flatMap(changes =>
-            Object.entries(changes).flatMap(([psetName, props]) => Object.keys(props).map(propName => Columns.idOf(psetName, propName)))));
+        const edited = new Set(editing.store.editedProperties().map(([psetName, propName]) => Columns.idOf(psetName, propName)));
         const folded = id => isFolded(id) && !edited.has(id) && !keep.includes(id);
         view.shown = view.arranged.filter(id => !folded(id));
         view.folded = view.arranged.filter(folded);
         const pinned = new Set(view.layout.pinned);
-        grid ??= new window.IfcTableGrid(byId('tableContainer'), { header, cell, row: groupRow, open, toggle: toggleRow });
+        grid ??= new window.IfcTableGrid(byId('tableContainer'), { header, cell, row: groupRow, open, toggle: toggleRow, active: activeChanged });
         grid.setData(rows, view.shown.map(id => ({ id, width: widthOf(id), pinned: pinned.has(id) })));
+    }
+
+    /** a filtered column is always visible, even when the layout hides it */
+    const arrangeColumns = () => Columns.arrange(allColumns(), { ...view.layout, hidden: view.layout.hidden.filter(id => !view.filters.has(id)) });
+
+    /** Filters, groups and sorting by columns that no longer exist are dropped. */
+    function dropUnknown() {
+        const known = new Set([...FIXED, ...view.ids]);
+        const unknown = [...view.filters.keys()].filter(id => !known.has(id));
+        unknown.forEach(id => view.filters.delete(id));
+        const [sort, groupBy] = [view.sort, view.groupBy];
+        view.sort = sort && known.has(sort.id) ? sort : null;
+        view.groupBy = groupBy && known.has(groupBy) ? groupBy : null;
+        return unknown.length > 0 || view.sort !== sort || view.groupBy !== groupBy;
     }
 
     function apply() {
         const state = window.ViewerState;
         const input = byId('searchInput');
         view.ids = allProperties();
-        const known = new Set([...FIXED, ...view.ids]);
-        for (const id of view.filters.keys()) {
-            if (!known.has(id)) {
-                view.filters.delete(id);
-            }
-        }
-        // a filtered column is always visible, even when the layout hides it
-        const arranged = Columns.arrange(allColumns(), { ...view.layout, hidden: view.layout.hidden.filter(id => !view.filters.has(id)) });
+        dropUnknown();
+        const arranged = arrangeColumns();
         const options = {
             ...view,
             items: state.allData,
@@ -216,12 +224,8 @@
             moveBefore(event.dataTransfer.getData('text/x-ifc-column'), id);
         };
 
-        const title = make('span', { className: 'ifc-grid__title' });
-        window.renderRenameLabel(title, label(id), prop && window.findPropertyRename(prop.psetName, prop.propName));
-        const pset = make('span', { className: 'ifc-grid__pset' });
-        if (prop) {
-            window.renderRenameLabel(pset, prop.psetName, window.findPsetRename(prop.psetName));
-        }
+        const title = make('span', { className: 'ifc-grid__title' }, label(id));
+        const pset = make('span', { className: 'ifc-grid__pset' }, prop?.psetName);
         const share = filledShare(id);
         const names = make('button', {
             type: 'button',
@@ -278,7 +282,14 @@
         node.title = value;
         if (prop) {
             node.classList.toggle('is-unfilled', !Columns.isFilled(value));
-            node.classList.toggle('modified-cell', window.getViewerModification(item)?.[prop.psetName]?.[prop.propName] !== undefined);
+            const edit = editing.store.editOf(item, prop.psetName, prop.propName);
+            const problem = edit && editing.problem(item, prop.psetName, prop.propName);
+            node.classList.toggle('modified-cell', Boolean(edit) && edit.value !== null && edit.value !== undefined);
+            node.classList.toggle('is-deleted', edit?.value === null);
+            node.classList.toggle('has-problem', Boolean(problem));
+            if (problem || edit?.value === null) {
+                node.title = problem ? `${value}\n${problem}` : t('viewer.edit.deletedCell');
+            }
         } else {
             node.classList.add('is-fixed');
         }
@@ -352,7 +363,10 @@
         if (!node || !prop) {
             return;
         }
-        const input = window.makeEditable(node, window.viewerEntityKey(row.item), prop.psetName, prop.propName);
+        const input = window.IfcCellEditor(node, `${prop.psetName} / ${prop.propName}`, {
+            save: value => editing.setCell(row.item, prop.psetName, prop.propName, value),
+            close: () => byId('tableContainer').focus()
+        });
         if (input && key) {
             input.value = key;
         }
@@ -391,11 +405,67 @@
         window.updateSelectedCount();
     }
 
-    /** A cell was edited: rows and columns stay where they are, only the numbers above them change. */
-    function valuesChanged() {
+    /** Elements for the panel: the ticked ones, otherwise the one under the cursor. */
+    function chosen() {
+        const { selectedEntities, allData } = window.ViewerState;
+        if (selectedEntities.size > 0) {
+            return allData.filter(isSelected);
+        }
+        const item = grid?.rows[grid.active.row]?.item;
+        return item ? [item] : [];
+    }
+
+    function activeChanged() {
+        if (window.ViewerState.selectedEntities.size === 0) {
+            window.updateSelectedCount();
+        }
+    }
+
+    /** Elements were edited: rows stay where they are, columns change only when a property came or went. */
+    function valuesChanged(items, structure) {
+        if (structure) {
+            window.collectPropertySets();
+            view.ids = allProperties();
+            if (dropUnknown()) {
+                apply();
+                return;
+            }
+            view.arranged = arrangeColumns();
+            window.currentColumns = view.arranged.map(Columns.property).filter(Boolean);
+            renderBar();
+        }
         showColumns(grid.rows, view.shown);
         renderCommon();
-        window.updateSelectedCount();
+        compareView?.update();
+    }
+
+    /** Columns of a renamed property (or of a whole set) keep their place, width and visibility. */
+    function columnsRenamed(psetName, propName, newName) {
+        const { layout } = view;
+        window.nameAfter(psetName, propName, newName);
+        for (const id of view.ids) {
+            const prop = Columns.property(id);
+            if (prop.psetName !== psetName || propName !== null && prop.propName !== propName) {
+                continue;
+            }
+            const newId = propName === null ? Columns.idOf(newName, prop.propName) : Columns.idOf(psetName, newName);
+            for (const list of [layout.order, layout.hidden, layout.pinned, layout.kept]) {
+                if (list.includes(id) && !list.includes(newId)) {
+                    list.splice(list.indexOf(id) + 1, 0, newId);
+                }
+            }
+            if (layout.widths[id]) {
+                layout.widths[newId] ??= layout.widths[id];
+            }
+        }
+        Columns.saveLayout(layout);
+    }
+
+    function reveal(psetName, propName) {
+        const column = view.shown.indexOf(Columns.idOf(psetName, propName));
+        if (column !== -1) {
+            grid.setActive(grid.active.row, column);
+        }
     }
 
     // =======================
@@ -518,7 +588,7 @@
             closePopup = () => {};
         };
         box.querySelector('input, button')?.focus();
-        return box;
+        return { close: () => closePopup() };
     }
 
     /** Changes the filter of a column; an empty one is removed. */
@@ -782,6 +852,7 @@
     }
 
     function start() {
+        editing = window.IfcTableEditing({ make, popup, chosen, reveal, renamed: columnsRenamed, changed: valuesChanged });
         compareView = window.IfcTableCompareView({ make, label, ids: () => allColumns().filter(id => id !== 'GUID' && id !== '__file__'), open: openElements });
         byId('kindSelect').addEventListener('change', event => {
             view.kind = event.target.value;
@@ -811,7 +882,8 @@
         buildTable: apply,
         renderTable: apply,
         applyFiltersAndRender: apply,
-        tableValuesChanged: valuesChanged,
+        updateSelectedCount: () => editing?.refresh(),
+        tableEditing: () => editing,
         resetTableFilters: resetFilters
     });
 })();

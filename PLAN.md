@@ -553,6 +553,10 @@ Návrh: `docs/superpowers/specs/2026-12-27-ifc-tabulka-design.md`
   - Ověřeno 28. 12. 2026 · ThinkPad · D214_SO112201 + D214_SO112402 proklikáno: 8 společných skupin, 36 rozdílů, klepnutí otevře prvky k doplnění; 1659/1659 testů, přístupnost bez nálezů
 - [x] Export z porovnání: co má který soubor doplnit (CSV)
   - Ověřeno 28. 12. 2026 · ThinkPad · stejné dva modely, 38 řádků, obsah souboru zkontrolován; otevření přímo v Excelu nezkoušeno; 1661/1661 testů
-- [ ] Etapa 2: úpravy a panel, mazání vlastností a sad
+- [x] Etapa 2: úpravy a panel, mazání vlastností a sad (krok zpět a vpřed, přehled změn, rozdělaná práce, uložení všech souborů naráz)
+  - Ověřeno 28. 12. 2026 · ThinkPad · D214_SO112201 a D214_SO112402 i oba najednou proklikány v prohlížeči; uložené IFC znovu načteno: vlastnosti všech prvků odpovídají tabulce, žádná zdvojená čísla záznamů ani odkazy do prázdna; 1697/1697 testů, přístupnost panelu a přehledu změn bez nálezů
+  - Změna 3 542 prvků najednou asi 0,5 s, uložení souboru se 137 MB asi 3 s
+  - Neověřeno: uložení do připojené složky, telefon do ruky, otevření uloženého IFC v jiném programu
+  - Tabulka zatím neukazuje množství (IFCELEMENTQUANTITY); oficiální šablony vlastností čekají na prověření licence
 - [ ] Etapa 3: práce jako v Excelu
 - [ ] Etapa 4: dokončení a úklid

@@ -27,6 +27,7 @@ window.IfcTableGrid = (function() {
          * @param {(row: object, rowElement: HTMLElement) => boolean} [owner.row]  true = the row is drawn whole by the owner
          * @param {(row: object, column: object, cell: HTMLElement, key: string|null) => void} [owner.open]  cell is null for a row drawn by the owner
          * @param {(row: object) => void} [owner.toggle]  space on a row
+         * @param {() => void} [owner.active]  another cell became active
          */
         constructor(box, owner) {
             this.box = box;
@@ -251,6 +252,7 @@ window.IfcTableGrid = (function() {
                 }
             }
             this.draw();
+            this.owner.active?.();
         }
 
         openActive(key) {

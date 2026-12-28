@@ -141,7 +141,7 @@ try {
         window.ViewerState.allData = rows;
         window.ViewerState.filteredData = rows;
         window.ViewerState.selectedEntities = new Set(rows.map(row => window.viewerEntityKey(row)));
-        window.updateView3dSelectionButton();
+        window.updateSelectedCount();
         // The status line may be cleared before the viewer is checked, so record what it said.
         const status = document.getElementById('view3dStatus');
         window.__view3dFeedback = '';

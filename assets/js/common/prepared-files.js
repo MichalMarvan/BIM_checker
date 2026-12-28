@@ -12,9 +12,11 @@
     'use strict';
 
     // Raise when readIfcTable (viewer-parser.js) returns something else for the same file.
-    const TABLE_VERSION = 1;
+    const TABLE_VERSION = 2;
     const MAX_RECORDS = 200;
     const STORE = 'files';
+    // Hidden part of a property set, see valueKind in viewer-parser.js.
+    const VALUE_KINDS = Symbol.for('ifcValueKinds');
     const DATABASE = global.BIMDatabaseRegistry?.get('preparedFiles') || { name: 'bim_checker_prepared', version: 1 };
 
     let _db = null;
@@ -110,11 +112,12 @@
         };
         const items = data.map(item => [item.guid, item.ifcId, item.entity, item.name, item.layer,
             Object.entries(item.propertySets).map(([name, set]) => [name, place(set)])]);
-        return JSON.stringify({ items, sets, spatialTree });
+        return JSON.stringify({ items, sets, kinds: sets.map(set => set[VALUE_KINDS] ?? 0), spatialTree });
     }
 
     function unpackTable(text) {
-        const { items, sets, spatialTree } = JSON.parse(text);
+        const { items, sets, kinds, spatialTree } = JSON.parse(text);
+        kinds.forEach((value, at) => value && Object.defineProperty(sets[at], VALUE_KINDS, { value }));
         return {
             data: items.map(([guid, ifcId, entity, name, layer, places]) => ({
                 guid, ifcId, entity, name, layer,

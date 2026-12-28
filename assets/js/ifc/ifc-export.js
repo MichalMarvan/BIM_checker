@@ -89,6 +89,9 @@ window.IfcExport = (function() {
         return textValue('IFCLABEL', value);
     }
 
+    const typeOf = literal => literal?.match(/^IFC\w+/i)?.[0].toUpperCase();
+
+    const isText = type => /^IFC(LABEL|TEXT|IDENTIFIER)$/.test(type);
     const INTEGER_TYPE = /INTEGER|COUNT|TIMESTAMP|DAYIN|MONTHIN/;
 
     /** The general type to use when a value does not fit the restricted one. */
@@ -143,6 +146,23 @@ window.IfcExport = (function() {
         return Array.from(bytes, (byte, i) => alphabet[byte & (i === 0 ? 3 : 63)]).join('');
     }
 
+    /**
+     * What would happen to a value written over a property of the given kind (see valueKind in viewer-parser.js).
+     * @returns {'retype'|'refused'|null} null = it fits
+     */
+    function misfit(kind, value) {
+        if (kind === 'complex') {
+            return 'refused';
+        }
+        if (!kind || value === '') {
+            return null;
+        }
+        const fits = Array.isArray(kind)
+            ? value.split(/\s*,\s+/).every(item => kind.includes(item))
+            : { number: () => parseNumber(value), integer: () => parseNumber(value)?.integer, logical: () => parseLogical(value) }[kind]?.();
+        return fits ? null : 'retype';
+    }
+
     // =======================
     // RECORDS
     // =======================
@@ -155,6 +175,7 @@ window.IfcExport = (function() {
             this.start = start;
             this.end = end;
             this.dirty = false;
+            this.removed = false;
             this.splitParts = null;
         }
         get parts() {
@@ -181,7 +202,7 @@ window.IfcExport = (function() {
     const HEAD = /^#(\d+)\s*=\s*([A-Za-z]\w*)\s*\(/;
     const INNER_START = /'(?:[^']|'')*'|(#\d+\s*=)/g;
     const ROOTED = /^\s*'(?:[^']|'')*'\s*,\s*(?:\$|#\d+)\s*,/;
-    const RELEVANT = /^IFC(OWNERHISTORY|PROPERTY\w*|QUANTITY\w*|COMPLEXPROPERTY|PHYSICALCOMPLEXQUANTITY|\w*PROPERTIES)$/;
+    const RELEVANT = /^IFC(OWNERHISTORY|PROPERTY\w*|QUANTITY\w*|COMPLEXPROPERTY|PHYSICALCOMPLEXQUANTITY|\w*PROPERTIES|\w*RELATIONSHIP)$/;
 
     /** Calls onRecord(text, start, end) for every `...;` outside strings and comments. */
     function scanRecords(content, onRecord) {
@@ -231,6 +252,10 @@ window.IfcExport = (function() {
             this.setLinks = new Map();
             this.linksOf = new Map();
             this.propertyUse = new Map();
+            this.samples = null;
+            // records that may leave the file when all the edits are done
+            this.leftOver = [];
+            this.retyped = [];
             this.read();
             this.indexSets();
         }
@@ -392,6 +417,45 @@ window.IfcExport = (function() {
             return this.propertiesOf(set).find(property => property.string(0) === name) || null;
         }
 
+        /** Value of the same property elsewhere in the file: a new one should get the same type. */
+        sampleOf(setName, name) {
+            if (!this.samples) {
+                this.samples = new Map();
+                for (const set of this.records.values()) {
+                    if (set.type !== 'IFCPROPERTYSET') {
+                        continue;
+                    }
+                    for (const property of this.propertiesOf(set)) {
+                        const id = JSON.stringify([set.string(2), property.string(0)]);
+                        const parts = property.start >= 0 ? splitParams(property.rawParams) : [];
+                        if (/^IFCPROPERTY(SINGLE|ENUMERATED)VALUE$/.test(property.type) && (parts[2] || '$') !== '$' && !this.samples.has(id)) {
+                            this.samples.set(id, { type: parts[2].startsWith('(') ? 'IFCPROPERTYENUMERATEDVALUE' : 'IFCPROPERTYSINGLEVALUE', parts });
+                        }
+                    }
+                }
+            }
+            return this.samples.get(JSON.stringify([setName, name])) || null;
+        }
+
+        /** Takes records out of the file unless something that stays still points to them. */
+        remove(ids) {
+            const candidates = new Set(ids.filter(id => this.records.has(id)));
+            const keep = record => {
+                for (const ref of record.params.match(/#\d+/g) || []) {
+                    const id = ref.slice(1);
+                    if (candidates.delete(id)) {
+                        keep(this.records.get(id));
+                    }
+                }
+            };
+            const staying = [...this.records.values()].filter(record => !candidates.has(record.id));
+            staying.filter(record => !record.removed && !/^IFC(PROPERTYSINGLEVALUE|QUANTITY\w+|OWNERHISTORY)$/.test(record.type)).forEach(keep);
+            for (const id of candidates) {
+                const record = this.records.get(id);
+                record.removed = record.dirty = true;
+            }
+        }
+
         display(property) {
             if (property.type.startsWith('IFCQUANTITY')) {
                 return property.parts[3];
@@ -405,22 +469,28 @@ window.IfcExport = (function() {
             const original = (from, to) => (this.isText ? this.content.slice(from, to) : this.content.subarray(from, to));
             const join = parts => (this.isText ? parts.join('') : new Blob(parts));
             const changed = [...this.records.values()].filter(r => r.dirty && r.start >= 0).sort((a, b) => a.start - b.start);
-            if (changed.length === 0 && this.added.length === 0) {
+            const added = this.added.filter(record => !record.removed);
+            if (changed.length === 0 && added.length === 0) {
                 return join([this.content]);
             }
-            if (this.added.length > 0 && this.insertAt === -1) {
+            if (added.length > 0 && this.insertAt === -1) {
                 throw new Error('ENDSEC');
             }
 
             const pieces = [];
             let position = 0;
             for (const record of changed) {
-                pieces.push(original(position, record.start), record.text);
+                pieces.push(original(position, record.start));
                 position = record.end;
+                if (record.removed) {
+                    position += this.slice(position, position + 2).match(/^\r?\n/)?.[0].length ?? 0;
+                } else {
+                    pieces.push(record.text);
+                }
             }
-            if (this.added.length > 0) {
+            if (added.length > 0) {
                 const before = this.slice(Math.max(position, this.insertAt - 200), this.insertAt);
-                pieces.push(original(position, this.insertAt), /\n\s*$/.test(before) ? '' : eol, ...this.added.map(record => record.text + eol));
+                pieces.push(original(position, this.insertAt), /\n\s*$/.test(before) ? '' : eol, ...added.map(record => record.text + eol));
                 position = this.insertAt;
             }
             pieces.push(original(position));
@@ -464,9 +534,16 @@ window.IfcExport = (function() {
         return type === 'IFCQUANTITYCOUNT' && parsed.integer !== null ? parsed.integer : parsed.real;
     }
 
-    function addProperty(model, inQuantitySet, name, value) {
+    function addProperty(model, inQuantitySet, setName, name, value) {
         if (!inQuantitySet) {
-            return model.add('IFCPROPERTYSINGLEVALUE', [quote(name), '$', inferValue(value), '$']);
+            const sample = model.sampleOf(setName, name);
+            const list = sample?.type === 'IFCPROPERTYENUMERATEDVALUE' ? convertList(model, sample, value) : null;
+            if (list) {
+                return model.add(sample.type, [quote(name), '$', list, sample.parts[3] ?? '$']);
+            }
+            const literal = convertValue(sample?.parts[2], value);
+            const sameType = sample && typeOf(literal) === typeOf(sample.parts[2]);
+            return model.add('IFCPROPERTYSINGLEVALUE', [quote(name), '$', literal, sameType ? sample.parts[3] ?? '$' : '$']);
         }
         const type = quantityType(name);
         const parts = [quote(name), '$', '$', quantityLiteral(type, value)];
@@ -475,6 +552,9 @@ window.IfcExport = (function() {
         }
         return model.add(type, parts);
     }
+
+    /** @returns {string|null} type of the value in the file */
+    const valueType = property => (property.type === 'IFCPROPERTYSINGLEVALUE' ? typeOf(property.parts[2]) ?? null : property.type);
 
     function setValue(model, property, value) {
         if (property.type.startsWith('IFCQUANTITY')) {
@@ -505,8 +585,7 @@ window.IfcExport = (function() {
 
     function convertList(model, property, value) {
         const current = splitParams((property.parts[2] || '').replace(/^\(|\)$/g, ''));
-        const typeOf = literal => literal.match(/^IFC\w+/i)?.[0].toUpperCase();
-        if (value === '' || !typeOf(current[0] || '')) {
+        if (value === '' || !typeOf(current[0])) {
             return null;
         }
         const items = value.split(/\s*,\s+/).map(item => convertValue(current[0], item));
@@ -538,6 +617,9 @@ window.IfcExport = (function() {
         return null;
     }
 
+    /** Edits delete everything the set has. */
+    const isEmptied = (model, set, edits = {}) => model.propertiesOf(set).every(property => edits[property.string(0)] === null);
+
     const isQuantitySetName = name => /^Qto_/.test(name) || name === 'BaseQuantities';
 
     /**
@@ -556,13 +638,22 @@ window.IfcExport = (function() {
                 }
                 const byObject = plan.get(set);
                 if (!byObject.has(object)) {
-                    byObject.set(object, { name: null, values: {}, renames: {}, added: {} });
+                    byObject.set(object, { name: null, values: {}, renames: {}, added: {}, removed: [] });
                 }
                 return byObject.get(object);
             };
             const holder = name => sets.find(set => model.findProperty(set, name));
 
             for (const [name, rawValue] of Object.entries(edits[setName] || {})) {
+                if (rawValue === null) {
+                    // every set of that name, otherwise an older value would appear instead
+                    const holders = sets.filter(set => model.findProperty(set, name));
+                    holders.forEach(set => changeOf(set).removed.push(name));
+                    if (holders.length === 0) {
+                        skip(object, setName, name, 'not-found');
+                    }
+                    continue;
+                }
                 const value = String(rawValue ?? '');
                 const set = holder(name) || sets[0];
                 const property = set ? model.findProperty(set, name) : null;
@@ -586,7 +677,7 @@ window.IfcExport = (function() {
                 const set = holder(from);
                 const change = set ? changeOf(set) : null;
                 const added = sets.map(s => plan.get(s)?.get(object)?.added).find(a => a?.[from] !== undefined) || fresh;
-                const taken = holder(to) || added[to] !== undefined || (change && Object.values(change.renames).includes(to));
+                const taken = (holder(to) && edits[setName]?.[to] !== null) || added[to] !== undefined || (change && Object.values(change.renames).includes(to));
                 if (!set && added[from] === undefined) {
                     skip(object, setName, from, 'not-found');
                 } else if (taken) {
@@ -601,7 +692,7 @@ window.IfcExport = (function() {
 
             let finalName = setName;
             if (renamedPsets[setName] !== undefined) {
-                if (model.setsOf(object.id, renamedPsets[setName]).length > 0) {
+                if (model.setsOf(object.id, renamedPsets[setName]).some(set => !isEmptied(model, set, edits[renamedPsets[setName]]))) {
                     skip(object, setName, null, 'name-exists');
                 } else if (sets.length === 0 && Object.keys(fresh).length === 0) {
                     skip(object, setName, null, 'not-found');
@@ -667,6 +758,65 @@ window.IfcExport = (function() {
         return copy;
     }
 
+    /** Takes a set away from `objects`; a set nobody uses leaves the file with its properties. */
+    function removeSet(model, set, objects) {
+        const ids = new Set(objects.map(object => object.id));
+        const own = new RegExp(`#${set.id}(?!\\d)`);
+        const withoutSet = text => (own.test(text) ? refList(text.match(/#\d+/g).map(ref => ref.slice(1)).filter(id => id !== set.id)) : text);
+        const carriers = new Set(objects.flatMap(object => [...model.setLinks.get(set.id).get(object.id)]));
+        const unused = [];
+        for (const carrier of carriers) {
+            if (carrier.type !== 'IFCRELDEFINESBYPROPERTIES') {
+                const rest = withoutSet(carrier.parts[5]);
+                carrier.set(5, rest === '()' ? '$' : rest);
+                continue;
+            }
+            const others = carrier.refs(5).filter(id => id !== set.id);
+            const staying = carrier.refs(4).filter(id => !ids.has(id));
+            if (staying.length > 0 && others.length > 0) {
+                // the objects that leave keep the other sets of the relation
+                const relation = model.add(carrier.type, [...carrier.parts]);
+                relation.set(0, `'${generateGuid()}'`);
+                relation.set(4, refList(carrier.refs(4).filter(id => ids.has(id))));
+                relation.set(5, relation.parts[5].replace(/\([^()]*\)/, refList(others)));
+                for (const id of relation.refs(4)) {
+                    for (const other of others) {
+                        model.setLinks.get(other)?.get(id)?.delete(carrier);
+                        model.link(other, id, relation);
+                    }
+                }
+                carrier.set(4, refList(staying));
+            } else if (staying.length > 0) {
+                carrier.set(4, refList(staying));
+            } else if (others.length > 0) {
+                carrier.set(5, carrier.parts[5].replace(/\([^()]*\)/, refList(others)));
+            } else {
+                unused.push(carrier.id);
+            }
+        }
+        for (const object of objects) {
+            model.unlink(set.id, object.id);
+        }
+        if (model.setLinks.get(set.id).size === 0) {
+            unused.push(set.id);
+            for (const id of set.refs(listIndex(set))) {
+                model.use(id, -1);
+                model.leftOver.push(id);
+            }
+        }
+        model.leftOver.push(...unused);
+    }
+
+    function removeProperties(model, set, names) {
+        const index = listIndex(set);
+        const gone = new Set(model.propertiesOf(set).filter(property => names.includes(property.string(0))).map(property => property.id));
+        set.set(index, refList(set.refs(index).filter(id => !gone.has(id))));
+        for (const id of gone) {
+            model.use(id, -1);
+            model.leftOver.push(id);
+        }
+    }
+
     /** Property of `set` that is safe to change: a copy when another set uses the same one. */
     function ownProperty(model, set, name) {
         const property = model.findProperty(set, name);
@@ -681,18 +831,26 @@ window.IfcExport = (function() {
         return copy;
     }
 
-    function changeSet(model, set, change) {
+    function changeSet(model, set, change, objects) {
+        if (change.removed.length > 0) {
+            removeProperties(model, set, change.removed);
+        }
         for (const name of new Set([...Object.keys(change.values), ...Object.keys(change.renames)])) {
             const property = ownProperty(model, set, name);
             if (change.values[name] !== undefined) {
+                const before = valueType(property);
                 setValue(model, property, change.values[name]);
+                const after = valueType(property);
+                if (before !== null && after !== null && before !== after && !(isText(before) && isText(after))) {
+                    model.retyped.push(...objects.map(object => ({ guid: object.string(0), pset: set.string(2), property: name, from: before, to: after })));
+                }
             }
             if (change.renames[name] !== undefined) {
                 property.set(0, quote(change.renames[name]));
             }
         }
         const added = Object.entries(change.added)
-            .map(([name, value]) => addProperty(model, set.type === 'IFCELEMENTQUANTITY', name, value).id);
+            .map(([name, value]) => addProperty(model, set.type === 'IFCELEMENTQUANTITY', set.string(2), name, value).id);
         if (added.length > 0) {
             for (const id of added) {
                 model.use(id, 1);
@@ -705,7 +863,7 @@ window.IfcExport = (function() {
     }
 
     const isEmptyChange = change => change.name === null
-        && [change.values, change.renames, change.added].every(part => Object.keys(part).length === 0);
+        && [change.values, change.renames, change.added, change.removed].every(part => Object.keys(part).length === 0);
 
     function applyPlan(model, plan) {
         for (const [set, byObject] of plan) {
@@ -714,15 +872,20 @@ window.IfcExport = (function() {
                 if (isEmptyChange(change)) {
                     continue;
                 }
-                const key = JSON.stringify([change.name, ...[change.values, change.renames, change.added].map(part => Object.entries(part).sort())]);
+                const key = JSON.stringify([change.name, ...[change.values, change.renames, change.added].map(part => Object.entries(part).sort()), [...change.removed].sort()]);
                 if (!groups.has(key)) {
                     groups.set(key, { change, objects: [] });
                 }
                 groups.get(key).objects.push(object);
             }
             for (const { change, objects } of groups.values()) {
+                const leaves = model.propertiesOf(set).some(property => !change.removed.includes(property.string(0)));
+                if (change.removed.length > 0 && !leaves && Object.keys(change.added).length === 0) {
+                    removeSet(model, set, objects);
+                    continue;
+                }
                 const sharedWithOthers = model.setLinks.get(set.id).size > objects.length;
-                changeSet(model, sharedWithOthers ? detachSet(model, set, objects) : set, change);
+                changeSet(model, sharedWithOthers ? detachSet(model, set, objects) : set, change, objects);
             }
         }
     }
@@ -730,7 +893,7 @@ window.IfcExport = (function() {
     function createSet(model, { object, name, properties }) {
         const entries = Object.entries(properties);
         const asQuantities = isQuantitySetName(name) && entries.every(([, value]) => parseNumber(value));
-        const list = refList(entries.map(([key, value]) => addProperty(model, asQuantities, key, value).id));
+        const list = refList(entries.map(([key, value]) => addProperty(model, asQuantities, name, key, value).id));
         const owner = model.ownerOf(object);
         const root = [`'${generateGuid()}'`, owner, quote(name), '$'];
         const set = asQuantities
@@ -746,9 +909,10 @@ window.IfcExport = (function() {
     /**
      * @param {string} content - IFC file text
      * @param {Array<{guid: string, ifcId?: string, changes: object}>} edits - `changes` has the shape
-     *        { psetName: { property: value }, renamedPsets: { old: new }, renamedProperties: { psetName: { old: new } } },
+     *        { psetName: { property: value | null to delete }, renamedPsets: { old: new }, renamedProperties: { psetName: { old: new } } },
      *        always keyed by the original names
-     * @returns {{content: string, skipped: Array<{guid: string, pset: string|null, property: string|null, reason: string}>}}
+     * @returns {{content: string, skipped: Array<{guid: string, pset: string|null, property: string|null, reason: string}>,
+     *          retyped: Array<{guid: string, pset: string, property: string, from: string, to: string}>}} retyped = the value did not fit the type it had
      */
     function applyChanges(content, edits) {
         const model = new IfcModel(content);
@@ -772,8 +936,11 @@ window.IfcExport = (function() {
         for (const set of created) {
             createSet(model, set);
         }
-        return { content: model.write(), skipped };
+        if (model.leftOver.length > 0) {
+            model.remove(model.leftOver);
+        }
+        return { content: model.write(), skipped, retyped: model.retyped };
     }
 
-    return Object.freeze({ applyChanges, encodeString, generateGuid });
+    return Object.freeze({ applyChanges, misfit, encodeString, generateGuid });
 })();

@@ -2,28 +2,19 @@
 // Copyright (C) 2026 Michal Marvan
 
 describe('IFC table: editing and sorting', () => {
-    let saved, item, cell;
-    const NAMES = ['ViewerState', 'findViewerEntityByKey', 'tableValuesChanged'];
+    let cell, saved;
 
     beforeEach(() => {
-        saved = NAMES.map(name => window[name]);
-        item = { guid: 'g1', fileName: 'a.ifc', fileId: 'f', propertySets: { Pset: { Status: 'Nový' } } };
-        window.ViewerState = { editingCell: null, modifications: {}, allData: [item] };
-        window.findViewerEntityByKey = () => item;
-        window.tableValuesChanged = () => {};
-        cell = document.createElement('td');
+        saved = [];
+        cell = document.createElement('div');
         cell.textContent = 'Nový';
         document.body.appendChild(cell);
     });
 
-    afterEach(() => {
-        cell.remove();
-        NAMES.forEach((name, i) => { window[name] = saved[i]; });
-    });
+    afterEach(() => cell.remove());
 
     const type = (value, key) => {
-        window.makeEditable(cell, 'k', 'Pset', 'Status');
-        const input = cell.querySelector('input');
+        const input = window.IfcCellEditor(cell, 'Pset / Status', { save: text => saved.push(text), close() {} });
         input.value = value;
         input.dispatchEvent(new KeyboardEvent('keydown', { key }));
         // The browser fires blur when a focused input leaves the page; a background tab may not.
@@ -33,17 +24,33 @@ describe('IFC table: editing and sorting', () => {
     it('Escape really leaves the old value', () => {
         type('omyl', 'Escape');
         expect(cell.textContent).toBe('Nový');
-        expect(JSON.stringify(window.ViewerState.modifications)).toBe('{}');
-        expect(item.propertySets.Pset.Status).toBe('Nový');
+        expect(saved.length).toBe(0);
     });
 
-    it('Enter saves the new value and the cell can be opened again', () => {
+    it('Enter saves the new value once and the cell can be opened again', () => {
+        type(' Stávající ', 'Enter');
+        expect(cell.textContent).toBe('Stávající');
+        type('omyl', 'Escape');
         type('Stávající', 'Enter');
         expect(cell.textContent).toBe('Stávající');
-        expect(window.ViewerState.modifications.k.Pset.Status).toBe('Stávající');
-        type('omyl', 'Escape');
-        expect(cell.textContent).toBe('Stávající');
-        expect(window.ViewerState.modifications.k.Pset.Status).toBe('Stávající');
+        expect(saved.join('|')).toBe('Stávající');
+    });
+
+    it('the panel sees what the elements have in common', () => {
+        const items = [{ A: { P: 'x', Q: '1' } }, { A: { P: 'x' }, B: { R: '' } }, { A: { P: 'y' } }].map(propertySets => ({ propertySets }));
+        const found = IfcPropertyPanel.summarize(items).flatMap(({ psetName, properties }) =>
+            properties.map(({ propName, values, missing }) => `${psetName}.${propName} ${JSON.stringify([...values])} ${missing}`));
+        expect(found.join('\n')).toBe('A.P [["x",2],["y",1]] 0\nA.Q [["1",1]] 2\nB.R [["",1]] 2');
+    });
+
+    it('keeps unfinished work until it is saved', async () => {
+        const key = `id:test-${Date.now()}`;
+        const edits = [{ guid: 'A', ifcId: '10', changes: { S: { P: null } } }];
+        await IfcEditDrafts.put({ key, stamp: 's1', fileName: 'a.ifc', edits });
+        const draft = await IfcEditDrafts.get(key);
+        expect(JSON.stringify([draft.stamp, draft.edits])).toBe(JSON.stringify(['s1', edits]));
+        await IfcEditDrafts.remove(key);
+        expect(await IfcEditDrafts.get(key)).toBe(null);
     });
 
     it('numbers are sorted as numbers, names naturally, empty cells stay last', () => {
