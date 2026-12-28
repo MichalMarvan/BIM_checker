@@ -584,6 +584,10 @@ const translations = {
         // === ÚLOŽIŠTĚ ===
         'storage.title': 'Úložiště souborů',
         'storage.subtitle': 'Nahrajte a organizujte své IFC a IDS soubory pro snadné použití napříč aplikacemi',
+        'prepare.waiting': 'čeká na přípravu',
+        'prepare.working': 'připravuje se…',
+        'prepare.ready': 'připraveno',
+        'prepare.later': 'připraví se při otevření',
         'storage.ifc': 'IFC Soubory',
         'storage.ids': 'IDS Soubory',
         'storage.newFolder': 'Nová složka',
@@ -2457,6 +2461,10 @@ const translations = {
         // === STORAGE ===
         'storage.title': 'File Storage',
         'storage.subtitle': 'Upload and organize your IFC and IDS files for easy use across applications',
+        'prepare.waiting': 'waiting to be prepared',
+        'prepare.working': 'preparing…',
+        'prepare.ready': 'ready',
+        'prepare.later': 'prepared when opened',
         'storage.ifc': 'IFC Files',
         'storage.ids': 'IDS Files',
         'storage.newFolder': 'New Folder',

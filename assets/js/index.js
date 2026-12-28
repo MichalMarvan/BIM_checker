@@ -435,6 +435,9 @@ class FilePanel {
 
     render() {
         this.elements.fileTree.innerHTML = this.renderFolder('root');
+        if (this.type === 'ifc') {
+            window.BIMPrepareQueue?.sync(this.getAllFiles());
+        }
         this.attachEventListeners();
 
         // Update stats

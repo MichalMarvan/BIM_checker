@@ -61,6 +61,19 @@
             transition: opacity 0.15s ease;
         }
     </style>
+
+    <!-- Import map: 3D models are prepared here with the engine of the 3D viewer -->
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "./assets/js/vendor/three/three.module.js",
+            "three/examples/jsm/controls/OrbitControls.js": "./assets/js/vendor/three/examples/jsm/controls/OrbitControls.js",
+            "three/examples/jsm/environments/RoomEnvironment.js": "./assets/js/vendor/three/examples/jsm/environments/RoomEnvironment.js",
+            "three/examples/jsm/exporters/GLTFExporter.js": "./assets/js/vendor/three/examples/jsm/exporters/GLTFExporter.js",
+            "three-mesh-bvh": "./assets/js/vendor/three-mesh-bvh/index.module.js"
+        }
+    }
+    </script>
 </head>
 <body data-page="home">
     <!-- Mobile top bar (visible < 1024px) -->
@@ -644,6 +657,8 @@
     <script src="assets/js/common/first-launch-popup.js"></script>
     <script src="assets/js/common/storage-card-folder-states.js"></script>
     <script src="assets/js/common/theme.js"></script>
+    <script src="assets/js/common/prepared-files.js"></script>
+    <script src="assets/js/common/prepare-queue.js"></script>
     <script src="assets/js/index.js"></script>
     <!-- Wizard -->
     <script src="assets/js/common/wizard.js"></script>

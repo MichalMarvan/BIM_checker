@@ -76,6 +76,7 @@ export default [
                 // Phase 3a: gzip compression
                 Compression: 'readonly',
                 IFCText: 'readonly',
+                BIMPreparedFiles: 'readonly',
                 IfcTableValues: 'readonly',
                 IfcTableColumns: 'readonly',
                 IfcTableRows: 'readonly',

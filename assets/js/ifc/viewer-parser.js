@@ -637,22 +637,239 @@ function parseLayerAssignment(params, entityMap) {
 // MAIN PARSING FUNCTIONS
 // =======================
 
-async function parseIFCAsync(content, fileName, fileIndex, totalFiles, fileId = null) {
-    const state = window.ViewerState;
+/**
+ * Reads an IFC into rows and a tree for the table. No page is needed, so it also runs in a worker.
+ * A change of the returned data must raise BIMPreparedFiles.TABLE_VERSION.
+ * @param {string|Uint8Array|ArrayBuffer|Blob} content
+ * @param {(percent: number, phase: string) => void} [onProgress]
+ */
+async function readIfcTable(content, onProgress = () => {}) {
+    const validation = validateIFCContent(await IFCText.head(content), IFCText.isText(content));
+    if (!validation.valid) {
+        throw new Error(validation.message);
+    }
 
-    try {
-        // === VALIDATION ===
-        const validation = validateIFCContent(await IFCText.head(content), IFCText.isText(content));
-        if (!validation.valid) {
-            throw new Error(validation.message);
+    const fileSize = IFCText.sizeOf(content);
+    let skippedEntities = 0;
+
+    const fileData = [];
+    const entityMap = new Map();
+    const propertySetMap = new Map();
+    const relDefinesMap = new Map();
+    const layerMap = new Map();
+    const productShapeMap = new Map();
+
+    const CHUNK_SIZE = 2000;
+
+    // Phase 1: Collect entities — one tokenizer pass over the DATA section
+    // (comments, multi-line records and ';' in strings handled like parseStepText),
+    // interrupted every SCAN_STEP characters to update progress.
+    onProgress(0, i18n.t('viewer.phase1'));
+
+    const SCAN_STEP = 2 * 1024 * 1024;
+    const own = IFCText.isText(content) ? text => text : IFCText.detach;
+    const onRecord = rec => {
+        const parsed = parseEntityFast(rec);
+        if (!parsed) {
+            return;
+        }
+        if (parsed.skipped) {
+            skippedEntities++;
+        } else {
+            entityMap.set(own(parsed.id), { id: own(parsed.id), type: parsed.type, params: own(parsed.params) });
+        }
+    };
+
+    let read = 0;
+    let scanner = null;
+    for await (const piece of IFCText.read(content)) {
+        scanner = new IfcRecordScanner(piece, scanner?.inData);
+        for (let limit = scanner.position + SCAN_STEP; scanner.scan(onRecord, limit); limit += SCAN_STEP) {
+            const done = Math.min(read + scanner.position, fileSize);
+            const progress = (done / Math.max(fileSize, 1)) * 25;
+            onProgress(progress, `${i18n.t('viewer.phase1')} (${Math.round(progress * 4)} %)`);
+
+            await new Promise(resolve => setTimeout(resolve, 0));
+        }
+        read += piece.length;
+        if (scanner.ended) {
+            break;
+        }
+    }
+    if (!scanner?.inData) {
+        throw new Error(i18n.t('viewer.error.noDataSection'));
+    }
+
+    // Phase 2: Parse property sets and relationships
+    onProgress(25, i18n.t('viewer.phase2'));
+    const entities = Array.from(entityMap.entries());
+    const containedInSpatialMap = new Map();
+    const aggregatesMap = new Map();
+
+    for (let i = 0; i < entities.length; i += CHUNK_SIZE) {
+        const chunk = entities.slice(i, i + CHUNK_SIZE);
+
+        for (const [id, entity] of chunk) {
+            if (entity.type === 'IFCPROPERTYSET') {
+                const props = parsePropertySet(entity.params, entityMap);
+                propertySetMap.set(id, props);
+            } else if (entity.type === 'IFCRELDEFINESBYPROPERTIES') {
+                const rel = parseRelDefines(entity.params);
+                relDefinesMap.set(id, rel);
+            } else if (entity.type === 'IFCPRESENTATIONLAYERASSIGNMENT') {
+                const layer = parseLayerAssignment(entity.params, entityMap);
+                if (layer && layer.assignedItems) {
+                    layer.assignedItems.forEach(itemId => {
+                        layerMap.set(itemId, layer.name);
+                    });
+                }
+            } else if (entity.type === 'IFCPRODUCTDEFINITIONSHAPE') {
+                const shapeReps = entity.params.match(/#\d+/g);
+                if (shapeReps) {
+                    productShapeMap.set(id, shapeReps.map(r => r.substring(1)));
+                }
+            } else if (entity.type === 'IFCRELCONTAINEDINSPATIALSTRUCTURE') {
+                const relatedElements = entity.params.match(/\(([#\d,\s]+)\)/);
+                const relatingStructure = entity.params.match(/,\s*#(\d+)\s*$/);
+                if (relatedElements && relatingStructure) {
+                    const children = relatedElements[1].match(/#\d+/g)?.map(r => r.substring(1)) || [];
+                    const parent = relatingStructure[1];
+                    containedInSpatialMap.set(id, { parent, children });
+                }
+            } else if (entity.type === 'IFCRELAGGREGATES') {
+                const match = entity.params.match(/#(\d+)\s*,\s*\(([#\d,\s]+)\)/);
+                if (match) {
+                    const parent = match[1];
+                    const children = match[2].match(/#\d+/g)?.map(r => r.substring(1)) || [];
+                    aggregatesMap.set(id, { parent, children });
+                }
+            }
         }
 
-        // === LARGE FILE WARNING ===
-        const fileSize = IFCText.sizeOf(content);
-        let skippedEntities = 0;
+        const progress = 25 + ((i + CHUNK_SIZE) / entities.length) * 25;
+        onProgress(progress, `${i18n.t('viewer.phase2')} (${i + CHUNK_SIZE}/${entities.length} ${i18n.t('viewer.entities')})`);
 
+        await new Promise(resolve => setTimeout(resolve, 0));
+    }
+
+    // Phase 3: Build spatial structure tree
+    onProgress(50, i18n.t('viewer.phase3'));
+
+    const spatialTree = buildSpatialTree(entityMap, aggregatesMap, containedInSpatialMap);
+
+    // Phase 4: Build final data
+    onProgress(60, i18n.t('viewer.phase4'));
+    let processedEntities = 0;
+    const setsOfObject = window.PropertySetIndex.build(relDefinesMap);
+
+    for (let i = 0; i < entities.length; i += CHUNK_SIZE) {
+        const chunk = entities.slice(i, i + CHUNK_SIZE);
+
+        for (const [id, entity] of chunk) {
+            if (entity.type.startsWith('IFC') &&
+                !entity.type.includes('REL') &&
+                !entity.type.includes('PROPERTY') &&
+                entity.params.includes("'")) {
+
+                const guid = extractGUID(entity.params);
+                const name = extractName(entity.params);
+
+                if (guid) {
+                    const propertySets = {};
+
+                    for (const psetId of window.PropertySetIndex.getPropertySetIds(setsOfObject, id)) {
+                        const pset = propertySetMap.get(psetId);
+                        if (pset) {
+                            propertySets[pset.name] = pset.properties;
+                        }
+                    }
+
+                    let entityLayer = '-';
+                    const representationMatch = entity.params.match(/#(\d+)/g);
+                    if (representationMatch) {
+                        for (const refId of representationMatch) {
+                            const cleanRefId = refId.substring(1);
+                            const refEntity = entityMap.get(cleanRefId);
+
+                            if (refEntity && refEntity.type === 'IFCPRODUCTDEFINITIONSHAPE') {
+                                const shapeReps = productShapeMap.get(cleanRefId);
+                                if (shapeReps) {
+                                    for (const shapeRepId of shapeReps) {
+                                        if (layerMap.has(shapeRepId)) {
+                                            entityLayer = layerMap.get(shapeRepId);
+                                            break;
+                                        }
+                                    }
+                                }
+                                if (entityLayer !== '-') {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
+                    fileData.push({
+                        guid,
+                        ifcId: id,
+                        entity: entity.type,
+                        name: name || '-',
+                        layer: entityLayer,
+                        propertySets
+                    });
+                }
+            }
+            processedEntities++;
+        }
+
+        const progress = 60 + ((i + CHUNK_SIZE) / entities.length) * 40;
+        onProgress(progress, `${i18n.t('viewer.phase4')} (${processedEntities}/${entities.length} ${i18n.t('viewer.entities')})`);
+
+        await new Promise(resolve => setTimeout(resolve, 0));
+    }
+
+    return { data: fileData, spatialTree, skippedEntities };
+}
+
+/** Adds a read file to the loaded ones; rows learn which file they are from. */
+function addLoadedFile({ data, spatialTree }, fileName, fileId) {
+    const state = window.ViewerState;
+    data.forEach(item => Object.assign(item, { fileName, fileId }));
+    state.loadedFiles.push({
+        fileName,
+        fileId,
+        data,
+        color: state.fileColors[state.loadedFiles.length % state.fileColors.length],
+        entityCount: data.length,
+        spatialTree
+    });
+    window.updateFileList();
+    window.updateProgress(100, `${i18n.t('viewer.fileProcessed')}: ${fileName}`);
+}
+
+/**
+ * Opens a file kept in a storage: from the data prepared earlier, otherwise by reading
+ * the whole IFC and preparing it for the next time.
+ */
+async function openStoredIfc(fileId, fileName, fileIndex, totalFiles) {
+    const stamp = await window.BIMPreparedFiles.stampOf(fileId);
+    const prepared = await window.BIMPreparedFiles.getTable(stamp);
+    if (prepared) {
+        addLoadedFile(prepared, fileName, fileId);
+        window.keepOriginal(fileName, fileId, stamp).catch(error => console.warn('[viewer-parser] original not kept:', error));
+        return;
+    }
+    const content = await window.BIMStorage.getFileSource('ifc', fileId);
+    if (!content) {
+        throw new Error(i18n.t('viewer.originalNotAvailable'));
+    }
+    await parseIFCAsync(content, fileName, fileIndex, totalFiles, fileId, stamp);
+}
+
+async function parseIFCAsync(content, fileName, fileIndex, totalFiles, fileId = null, stamp = null) {
+    try {
+        const fileSize = IFCText.sizeOf(content);
+        const sizeMB = (fileSize / (1024 * 1024)).toFixed(0);
         if (fileSize > VERY_LARGE_FILE_THRESHOLD) {
-            const sizeMB = (fileSize / (1024 * 1024)).toFixed(0);
             const confirmed = confirm(
                 i18n.t('viewer.warn.largeFile', { sizeMB }) +
                 i18n.t('viewer.warn.largeFileSize', { fileName }) +
@@ -663,208 +880,21 @@ async function parseIFCAsync(content, fileName, fileIndex, totalFiles, fileId = 
                 throw new Error(i18n.t('viewer.warn.cancelled'));
             }
         } else if (fileSize > LARGE_FILE_THRESHOLD) {
-            const sizeMB = (fileSize / (1024 * 1024)).toFixed(0);
             console.info(i18n.t('viewer.log.largeFileOptimized', { sizeMB }));
         }
 
-        const fileData = [];
-        const entityMap = new Map();
-        const propertySetMap = new Map();
-        const relDefinesMap = new Map();
-        const layerMap = new Map();
-        const productShapeMap = new Map();
-
-        const CHUNK_SIZE = 2000;
-
-        // Phase 1: Collect entities — one tokenizer pass over the DATA section
-        // (comments, multi-line records and ';' in strings handled like parseStepText),
-        // interrupted every SCAN_STEP characters to update progress.
-        window.updateProgress(0, `${i18n.t('validator.loading.parsingIfcNum')} ${fileIndex}/${totalFiles}: ${fileName} - ${i18n.t('viewer.phase1')}`);
-
-        const SCAN_STEP = 2 * 1024 * 1024;
-        const own = IFCText.isText(content) ? text => text : IFCText.detach;
-        const onRecord = rec => {
-            const parsed = parseEntityFast(rec);
-            if (!parsed) {
-                return;
-            }
-            if (parsed.skipped) {
-                skippedEntities++;
-            } else {
-                entityMap.set(own(parsed.id), { id: own(parsed.id), type: parsed.type, params: own(parsed.params) });
-            }
-        };
-
-        let read = 0;
-        let scanner = null;
-        for await (const piece of IFCText.read(content)) {
-            scanner = new IfcRecordScanner(piece, scanner?.inData);
-            for (let limit = scanner.position + SCAN_STEP; scanner.scan(onRecord, limit); limit += SCAN_STEP) {
-                const done = Math.min(read + scanner.position, fileSize);
-                const progress = (done / Math.max(fileSize, 1)) * 25;
-                window.updateProgress(progress, `${i18n.t('validator.loading.parsingIfcNum')} ${fileIndex}/${totalFiles}: ${fileName} - ${i18n.t('viewer.phase1')} (${Math.round(progress * 4)} %)`);
-
-                await new Promise(resolve => setTimeout(resolve, 0));
-            }
-            read += piece.length;
-            if (scanner.ended) {
-                break;
-            }
+        const title = `${i18n.t('validator.loading.parsingIfcNum')} ${fileIndex}/${totalFiles}: ${fileName}`;
+        const table = await readIfcTable(content, (percent, phase) => window.updateProgress(percent, `${title} - ${phase}`));
+        if (table.skippedEntities > 0) {
+            console.info(i18n.t('viewer.log.skippedGeometry', { count: table.skippedEntities.toLocaleString() }));
         }
-        if (!scanner?.inData) {
-            throw new Error(i18n.t('viewer.error.noDataSection'));
-        }
-
-        // Log optimization stats
-        if (skippedEntities > 0) {
-            console.info(i18n.t('viewer.log.skippedGeometry', { count: skippedEntities.toLocaleString() }));
-        }
-
-        // Phase 2: Parse property sets and relationships
-        window.updateProgress(25, `${i18n.t('validator.loading.parsingIfcNum')} ${fileIndex}/${totalFiles}: ${fileName} - ${i18n.t('viewer.phase2')}`);
-        const entities = Array.from(entityMap.entries());
-        const containedInSpatialMap = new Map();
-        const aggregatesMap = new Map();
-
-        for (let i = 0; i < entities.length; i += CHUNK_SIZE) {
-            const chunk = entities.slice(i, i + CHUNK_SIZE);
-
-            for (const [id, entity] of chunk) {
-                if (entity.type === 'IFCPROPERTYSET') {
-                    const props = parsePropertySet(entity.params, entityMap);
-                    propertySetMap.set(id, props);
-                } else if (entity.type === 'IFCRELDEFINESBYPROPERTIES') {
-                    const rel = parseRelDefines(entity.params);
-                    relDefinesMap.set(id, rel);
-                } else if (entity.type === 'IFCPRESENTATIONLAYERASSIGNMENT') {
-                    const layer = parseLayerAssignment(entity.params, entityMap);
-                    if (layer && layer.assignedItems) {
-                        layer.assignedItems.forEach(itemId => {
-                            layerMap.set(itemId, layer.name);
-                        });
-                    }
-                } else if (entity.type === 'IFCPRODUCTDEFINITIONSHAPE') {
-                    const shapeReps = entity.params.match(/#\d+/g);
-                    if (shapeReps) {
-                        productShapeMap.set(id, shapeReps.map(r => r.substring(1)));
-                    }
-                } else if (entity.type === 'IFCRELCONTAINEDINSPATIALSTRUCTURE') {
-                    const relatedElements = entity.params.match(/\(([#\d,\s]+)\)/);
-                    const relatingStructure = entity.params.match(/,\s*#(\d+)\s*$/);
-                    if (relatedElements && relatingStructure) {
-                        const children = relatedElements[1].match(/#\d+/g)?.map(r => r.substring(1)) || [];
-                        const parent = relatingStructure[1];
-                        containedInSpatialMap.set(id, { parent, children });
-                    }
-                } else if (entity.type === 'IFCRELAGGREGATES') {
-                    const match = entity.params.match(/#(\d+)\s*,\s*\(([#\d,\s]+)\)/);
-                    if (match) {
-                        const parent = match[1];
-                        const children = match[2].match(/#\d+/g)?.map(r => r.substring(1)) || [];
-                        aggregatesMap.set(id, { parent, children });
-                    }
-                }
-            }
-
-            const progress = 25 + ((i + CHUNK_SIZE) / entities.length) * 25;
-            window.updateProgress(progress, `${i18n.t('validator.loading.parsingIfcNum')} ${fileIndex}/${totalFiles}: ${fileName} - ${i18n.t('viewer.phase2')} (${i + CHUNK_SIZE}/${entities.length} ${i18n.t('viewer.entities')})`);
-
-            await new Promise(resolve => setTimeout(resolve, 0));
-        }
-
-        // Phase 3: Build spatial structure tree
-        window.updateProgress(50, `${i18n.t('validator.loading.parsingIfcNum')} ${fileIndex}/${totalFiles}: ${fileName} - ${i18n.t('viewer.phase3')}`);
-
-        const spatialTree = buildSpatialTree(entityMap, aggregatesMap, containedInSpatialMap);
-
-        // Phase 4: Build final data
-        window.updateProgress(60, `${i18n.t('validator.loading.parsingIfcNum')} ${fileIndex}/${totalFiles}: ${fileName} - ${i18n.t('viewer.phase4')}`);
-        let processedEntities = 0;
-        const setsOfObject = window.PropertySetIndex.build(relDefinesMap);
-
-        for (let i = 0; i < entities.length; i += CHUNK_SIZE) {
-            const chunk = entities.slice(i, i + CHUNK_SIZE);
-
-            for (const [id, entity] of chunk) {
-                if (entity.type.startsWith('IFC') &&
-                    !entity.type.includes('REL') &&
-                    !entity.type.includes('PROPERTY') &&
-                    entity.params.includes("'")) {
-
-                    const guid = extractGUID(entity.params);
-                    const name = extractName(entity.params);
-
-                    if (guid) {
-                        const propertySets = {};
-
-                        for (const psetId of window.PropertySetIndex.getPropertySetIds(setsOfObject, id)) {
-                            const pset = propertySetMap.get(psetId);
-                            if (pset) {
-                                propertySets[pset.name] = pset.properties;
-                            }
-                        }
-
-                        let entityLayer = '-';
-                        const representationMatch = entity.params.match(/#(\d+)/g);
-                        if (representationMatch) {
-                            for (const refId of representationMatch) {
-                                const cleanRefId = refId.substring(1);
-                                const refEntity = entityMap.get(cleanRefId);
-
-                                if (refEntity && refEntity.type === 'IFCPRODUCTDEFINITIONSHAPE') {
-                                    const shapeReps = productShapeMap.get(cleanRefId);
-                                    if (shapeReps) {
-                                        for (const shapeRepId of shapeReps) {
-                                            if (layerMap.has(shapeRepId)) {
-                                                entityLayer = layerMap.get(shapeRepId);
-                                                break;
-                                            }
-                                        }
-                                    }
-                                    if (entityLayer !== '-') {
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-
-                        fileData.push({
-                            guid,
-                            ifcId: id,
-                            entity: entity.type,
-                            name: name || '-',
-                            layer: entityLayer,
-                            propertySets,
-                            fileName: fileName,
-                            fileId
-                        });
-                    }
-                }
-                processedEntities++;
-            }
-
-            const progress = 60 + ((i + CHUNK_SIZE) / entities.length) * 40;
-            window.updateProgress(progress, `${i18n.t('validator.loading.parsingIfcNum')} ${fileIndex}/${totalFiles}: ${fileName} - ${i18n.t('viewer.phase4')} (${processedEntities}/${entities.length} ${i18n.t('viewer.entities')})`);
-
-            await new Promise(resolve => setTimeout(resolve, 0));
-        }
-
-        const color = state.fileColors[state.loadedFiles.length % state.fileColors.length];
 
         await window.storeIFCContent(fileName, content, fileId);
-
-        state.loadedFiles.push({
-            fileName,
-            fileId,
-            data: fileData,
-            color,
-            entityCount: fileData.length,
-            spatialTree: spatialTree
-        });
-
-        window.updateFileList();
-        window.updateProgress(100, `${i18n.t('viewer.fileProcessed')}: ${fileName}`);
-
+        if (stamp) {
+            // Packed before the user can edit anything.
+            window.BIMPreparedFiles.putTable(stamp, window.BIMPreparedFiles.packTable(table));
+        }
+        addLoadedFile(table, fileName, fileId);
     } catch (error) {
         ErrorHandler.error(`${i18n.t('viewer.fileError')} ${fileName}: ${error.message}`);
         throw error;
@@ -1036,6 +1066,8 @@ window.parseProperty = parseProperty;
 window.parseRelDefines = parseRelDefines;
 window.parseLayerAssignment = parseLayerAssignment;
 window.parseIFCAsync = parseIFCAsync;
+window.readIfcTable = readIfcTable;
+window.openStoredIfc = openStoredIfc;
 window.parseIFC = parseIFC;
 window.buildSpatialTree = buildSpatialTree;
 // Large file optimization exports

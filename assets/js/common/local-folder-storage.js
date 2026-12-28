@@ -220,12 +220,20 @@ class LocalFolderStorageBackend {
         return await IFCText.fromBlob(await this._openFile(type, fileId));
     }
 
-    async _openFile(type, fileId) {
+    /** Names the content of a file as it is on the disk now. */
+    async getFileStamp(type, fileId) {
+        const { size, lastModified } = await this._openFile(type, fileId, false);
+        return `folder:${this.root.name}/${fileId}:${size}:${lastModified}`;
+    }
+
+    async _openFile(type, fileId, remember = true) {
         const record = this._fileCache.get(fileId)
             || Array.from(this._fileCache.values()).find(r => r.name === fileId && r.type === type);
         if (!record) throw new Error(`File not found in local folder: ${fileId}`);
         const file = await record.handle.getFile();
-        this._readMtimes.set(record.path, file.lastModified);
+        if (remember) {
+            this._readMtimes.set(record.path, file.lastModified);
+        }
         return file;
     }
 

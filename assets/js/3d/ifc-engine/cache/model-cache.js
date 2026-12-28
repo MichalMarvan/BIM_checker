@@ -97,17 +97,23 @@ export function serializeModelCache(payload) {
   return out;
 }
 
+/** True for the beginning of a cache this version can read. */
+export function isCurrentCache(buffer) {
+  if (!buffer || buffer.byteLength < 16) return false;
+  const view = new DataView(buffer);
+  return view.getUint32(0, true) === MAGIC
+    && view.getUint32(4, true) === CACHE_FORMAT_VERSION
+    && view.getUint32(8, true) === GEOMETRY_PIPELINE_VERSION;
+}
+
 /**
  * @param {ArrayBuffer} buffer
  * @returns {object|null} payload (same shape as serializeModelCache input),
  *   or null when the magic/version doesn't match — caller regenerates.
  */
 export function deserializeModelCache(buffer) {
-  if (!buffer || buffer.byteLength < 16) return null;
+  if (!isCurrentCache(buffer)) return null;
   const view = new DataView(buffer);
-  if (view.getUint32(0, true) !== MAGIC) return null;
-  if (view.getUint32(4, true) !== CACHE_FORMAT_VERSION) return null;
-  if (view.getUint32(8, true) !== GEOMETRY_PIPELINE_VERSION) return null;
   const jsonLen = view.getUint32(12, true);
   const headerLen = 16;
   if (headerLen + jsonLen > buffer.byteLength) return null;

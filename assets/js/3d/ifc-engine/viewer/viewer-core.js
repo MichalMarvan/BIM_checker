@@ -328,7 +328,44 @@ export function computeRobustBbox(meshes) {
   return box;
 }
 
+// Lets the browser handle events and draw. Timers of a hidden tab fire once a second,
+// which would stretch a 15 s build to many minutes; messages are not slowed down.
+const breathe = () => new Promise(resolve => {
+  if (!document.hidden) {
+    setTimeout(resolve, 0);
+    return;
+  }
+  const { port1, port2 } = new MessageChannel();
+  port1.onmessage = () => {
+    port1.close();
+    resolve();
+  };
+  port2.postMessage(null);
+});
+
 export class ViewerCore {
+  /**
+   * Viewer that only builds models (addModel, exportModelCache) and never draws:
+   * no canvas, no WebGL. Used to prepare models away from the 3D page.
+   */
+  static withoutScreen(opts = {}) {
+    const viewer = Object.create(ViewerCore.prototype);
+    return Object.assign(viewer, {
+      _mergedGeometry: !!opts.mergedGeometry,
+      _geometryWorkerUrl: opts.geometryWorkerUrl || null,
+      _geometryIdleTimeoutMs: opts.geometryIdleTimeoutMs || undefined,
+      _lastGeometryBuild: null,
+      _scene: new THREE.Scene(),
+      _models: new Map(),
+      _listeners: new Map(),
+      _sceneBbox: null,
+      _section: { active: false, planes: [] },
+      _displayMode: 'solid',
+      _featureEdgesVisible: true,
+      _motionQuality: { reset() {} },
+    });
+  }
+
   /**
    * @param {HTMLCanvasElement} canvas — target canvas; renderer will write here
    */
@@ -699,10 +736,12 @@ export class ViewerCore {
     const profile = (opts && opts.profile) || globalThis.__IFC_GEOMETRY_PROFILE ? _newGeometryProfile() : null;
     const tAdd0 = performance.now();
     let _lastYield = tAdd0;
+    // opts.sliceMs: shorter slices for a build in the background of another page.
+    const sliceMs = (opts && opts.sliceMs) || 33;
     const maybeYield = async () => {
-      if (performance.now() - _lastYield < 33) return;
+      if (performance.now() - _lastYield < sliceMs) return;
       const y0 = performance.now();
-      await new Promise(r => setTimeout(r, 0));
+      await breathe();
       _lastYield = performance.now();
       if (profile) {
         profile.yieldMs += _lastYield - y0;

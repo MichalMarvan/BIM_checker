@@ -9,9 +9,7 @@ const DB_NAME = REGISTERED_DB?.name || 'bim-model-cache';
 const STORE = 'models';
 const DB_VERSION = REGISTERED_DB?.version || 1;
 const DEFAULT_MAX_BYTES = 1024 * 1048576;
-const DEFAULT_MAX_ENTRIES = 20;
-// Chromium never finishes writing an array over 127 MB and reports no error; a Blob is fine.
-const MAX_ARRAY_BYTES = 64 * 1048576;
+const DEFAULT_MAX_ENTRIES = 100;
 
 let _dbPromise = null;
 
@@ -58,9 +56,26 @@ export async function cacheGet(hash) {
     }
 }
 
+/** Beginning of a stored model (its header), null when it is not stored. */
+export async function cacheHead(hash, bytes = 16) {
+    try {
+        const rec = await tx(await openDb(), 'readonly', s => s.get(hash));
+        if (!rec) {
+            return null;
+        }
+        const head = rec.buf.slice(0, bytes);
+        return head instanceof Blob ? await head.arrayBuffer() : head;
+    } catch (e) {
+        console.warn('[model-cache] head failed:', e);
+        return null;
+    }
+}
+
 /** Store a serialized model. Evicts LRU entries once on quota pressure. */
 export async function cachePut(hash, buf, meta = {}) {
-    const content = buf.byteLength > MAX_ARRAY_BYTES ? new Blob([buf]) : buf;
+    // A Blob, never an array: Chromium does not finish writing an array over 127 MB, and
+    // going through the records would read every model into memory.
+    const content = new Blob([buf]);
     const rec = { hash, buf: content, name: meta.name || '', size: buf.byteLength, created: Date.now(), lastUsed: Date.now() };
     try {
         const db = await openDb();

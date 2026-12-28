@@ -291,7 +291,30 @@ async function storeIFCContent(fileName, content, fileId) {
     });
 }
 
+const originalsOnTheWay = new Map();
+
+/**
+ * Keeps a copy of the IFC of a file opened from prepared data: the edits are written into it.
+ * It is made after the table is shown; getIFCContent waits for it.
+ */
+function keepOriginal(fileName, fileId, stamp) {
+    const key = viewerFileKey(fileName, fileId);
+    const copying = (async () => {
+        const content = await window.BIMStorage.getFileSource('ifc', fileId).catch(() => null);
+        const isOpen = ViewerState.loadedFiles.some(file => viewerFileKey(file.fileName, file.fileId) === key);
+        if (isOpen && content && await window.BIMPreparedFiles.stampOf(fileId) === stamp) {
+            await storeIFCContent(fileName, content, fileId);
+        } else {
+            // The table shows other content than the storage has; an older copy must not be used either.
+            await deleteIFCContent(fileName, fileId);
+        }
+    })().finally(() => originalsOnTheWay.delete(key));
+    originalsOnTheWay.set(key, copying);
+    return copying;
+}
+
 async function getIFCContent(fileName, fileId) {
+    await originalsOnTheWay.get(viewerFileKey(fileName, fileId));
     if (!ViewerState.ifcCacheDB) {
         await initIFCCache();
     }
@@ -344,5 +367,6 @@ window.findViewerEntityByKey = findViewerEntityByKey;
 window.getViewerModification = getViewerModification;
 window.initIFCCache = initIFCCache;
 window.storeIFCContent = storeIFCContent;
+window.keepOriginal = keepOriginal;
 window.getIFCContent = getIFCContent;
 window.deleteIFCContent = deleteIFCContent;

@@ -47,6 +47,13 @@
             return;
         }
 
+        // The IFC table opens a stored file by its path, possibly from data prepared earlier.
+        if (req.type === 'ifc' && typeof window.openIfcFromStorage === 'function') {
+            await b.getFiles('ifc');
+            await window.openIfcFromStorage([{ id: req.path, name: req.name }]);
+            return;
+        }
+
         let content;
         try {
             content = await b.getFileContent(req.type, req.path);

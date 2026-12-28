@@ -174,6 +174,27 @@ function renderLoadedList() {
     refreshRailPanel();
 }
 
+async function readIfcBuffer(fileMeta) {
+    const raw = await window.BIMStorage.getFileBytes('ifc', fileMeta.id);
+    if (!raw || raw.byteLength === 0 || raw.length === 0) {
+        throw new Error('Empty file content');
+    }
+    if (typeof raw === 'string') {
+        return new TextEncoder().encode(raw).buffer;
+    }
+    if (raw.buffer instanceof ArrayBuffer) {
+        return raw.byteLength === raw.buffer.byteLength
+            ? raw.buffer
+            : raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
+    }
+    return raw;
+}
+
+async function hashOf(buffer) {
+    const { contentHash } = await import('./prepare-model.js');
+    return contentHash(buffer);
+}
+
 async function loadIfcFromStorage(fileMeta) {
     console.log('[3d-viewer] loadIfcFromStorage:', fileMeta.name);
     // With a model already on screen, rendering competes with the IndexedDB
@@ -199,25 +220,25 @@ async function loadIfcFromStorage(fileMeta) {
     };
     try {
         setStatus(`${t('viewer3d.loading')} ${fileMeta.name}…`);
-        let raw = await window.BIMStorage.getFileBytes('ifc', fileMeta.id);
-        if (!raw || raw.byteLength === 0 || raw.length === 0) {
-            throw new Error('Empty file content');
+        // The engine starts while the file is being read.
+        const engineReady = getEngine();
+        engineReady.catch(() => { /* reported where it is awaited */ });
+        // Content hash = key of the model cache and of the saved state (measurements,
+        // sections). It is remembered per file, so a cached model opens without reading the IFC.
+        const stamp = await window.BIMPreparedFiles.stampOf(fileMeta.id);
+        let contentHash = (await window.BIMPreparedFiles.get(stamp))?.hash || null;
+        let buffer = null;
+        if (!contentHash) {
+            buffer = await readIfcBuffer(fileMeta);
+            try {
+                contentHash = await hashOf(buffer);
+                window.BIMPreparedFiles.update(stamp, { hash: contentHash });
+            } catch (e) {
+                console.warn('[3d-viewer] content hash failed:', e);
+            }
         }
-        let buffer;
-        if (raw instanceof ArrayBuffer) {
-            buffer = raw;
-        } else if (typeof raw === 'string') {
-            buffer = new TextEncoder().encode(raw).buffer;
-        } else if (raw && raw.buffer instanceof ArrayBuffer) {
-            buffer = raw.byteOffset === 0 && raw.byteLength === raw.buffer.byteLength
-                ? raw.buffer
-                : raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
-        } else {
-            buffer = raw;
-        }
-        raw = null; // buffer holds the only reference from here on
-        console.log('[3d-viewer] buffer ready, requesting engine…');
-        const engine = await getEngine();
+        console.log('[3d-viewer] file identified, waiting for the engine…');
+        const engine = await engineReady;
         // Camera policy: auto-frame only when the scene was empty when this
         // load started. Batch loads (many IFCs) and adds to an existing scene
         // must NOT touch the view — the user is often orbiting mid-load.
@@ -230,20 +251,8 @@ async function loadIfcFromStorage(fileMeta) {
         const cacheEnabled = new URLSearchParams(location.search).get('cache') !== '0'
             && !!(window.crypto && crypto.subtle) && typeof engine.loadModelFromCache === 'function';
         let modelId = null;
-        let contentHash = null;
         let fromCache = false;
         let cacheSource = null;
-        // Obsahový hash počítáme jednou a nezávisle na cache — potřebuje ho i
-        // persistence stavu (měření + řezné roviny) na OBOU cestách načtení
-        // (cache-hit i čerstvý parse). Cache si ho pak jen převezme.
-        if (window.crypto && crypto.subtle) {
-            try {
-                const digest = await crypto.subtle.digest('SHA-256', buffer);
-                contentHash = [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
-            } catch (e) {
-                console.warn('[3d-viewer] content hash failed:', e);
-            }
-        }
         if (cacheEnabled && contentHash) {
             try {
                 const [cacheStore, folderCache] = await Promise.all([
@@ -278,6 +287,7 @@ async function loadIfcFromStorage(fileMeta) {
         }
 
         if (!modelId) {
+            buffer ??= await readIfcBuffer(fileMeta);
             console.log('[3d-viewer] engine ready, calling loadIfc…');
             const loadPromise = engine.loadIfc(buffer, { name: fileMeta.name });
             // Release page-side references — the engine frees its own copy
@@ -465,16 +475,6 @@ async function loadIfcFromStorage(fileMeta) {
             console.warn('[3d-viewer] federation bake failed:', e);
         }
 
-        // Raycast BVH — built after the bake (vertices were rewritten above).
-        // Async on purpose: the camera framing below doesn't need it.
-        try {
-            if (engine._viewer && typeof engine._viewer.rebuildBVH === 'function') {
-                engine._viewer.rebuildBVH(modelId).catch(e => console.warn('[3d-viewer] BVH build failed:', e));
-            }
-        } catch (e) {
-            console.warn('[3d-viewer] BVH build failed:', e);
-        }
-
         // Persistence: předej hash enginu a obnov uložený stav (měření + řezné
         // roviny) PO federation bake — model-lokální transformace musí sedět na
         // finální matici skupiny. Restore běží ještě před předáním řízení
@@ -553,6 +553,11 @@ async function loadIfcFromStorage(fileMeta) {
         } else {
             setStatus(`✓ ${fileMeta.name}${stats ? ` — ${t('viewer3d.status.counts', { entities: stats.entityCount, rendered: stats.geometry?.renderedElementCount ?? meshCount })}` : ''}${fromCache ? (cacheSource === 'folder' ? ` ⚡ cache (${t('viewer3d.status.folder')})` : ' ⚡ cache') : ''}`, 'success');
         }
+        // Raycast BVH — after the bake (vertices were rewritten above) and after the model
+        // is drawn: it blocks the page for over a second on big models and only speeds up picking.
+        setTimeout(() => {
+            engine._viewer?.rebuildBVH?.(modelId)?.catch(e => console.warn('[3d-viewer] BVH build failed:', e));
+        }, 100);
         return modelId;
     } catch (e) {
         console.error('[3d-viewer] IFC load failed:', e);
@@ -1388,6 +1393,8 @@ function boot() {
     // Předáváme getEngine (ne hotovou instanci): engine se zhmotní až s první
     // reálnou akcí, aby čisté otevření stránky nespouštělo render-loop zbytečně
     // (viz lazy-init politika v hlavičce tohoto souboru).
+    // Only downloads the engine; it starts with the first model.
+    import('./ifc-engine/index.js').catch(() => { /* reported by getEngine */ });
     initViewerLink({
         getEngine,                                // () => Promise<IfcEngine> (cached)
         loadFileByMeta: loadIfcFromStorage,       // (fileMeta) => Promise<modelId>

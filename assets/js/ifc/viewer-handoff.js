@@ -162,8 +162,7 @@
                 continue;
             }
             window.updateProgress(0, `Načítám z 3D vieweru (${i + 1}/${files.length}): ${storageFile.name}`);
-            const content = await window.BIMStorage.getFileSource('ifc', storageFile.id);
-            await window.parseIFCAsync(content, storageFile.name, i + 1, files.length, storageFile.id);
+            await window.openStoredIfc(storageFile.id, storageFile.name, i + 1, files.length);
         }
         window.combineData();
         window.updateUI();

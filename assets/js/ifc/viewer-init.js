@@ -1149,99 +1149,39 @@ async function loadSelectedFilesFromStorage() {
         return;
     }
 
-    // Folder backend mode: load file content via BIMStorage instead of IDB
-    if (window.BIMStorage && window.BIMStorage.backend && window.BIMStorage.backend.kind === 'localFolder') {
-        try {
-            document.getElementById('loading').classList.add('show');
-            window.updateProgress(0, `${i18n.t('viewer.loadingFromStorage')} (0/${selectedStorageFiles.size})`);
-            closeStoragePickerModal();
-
-            const fileArray = Array.from(selectedStorageFiles);
-            for (let i = 0; i < fileArray.length; i++) {
-                const fileId = fileArray[i];
-                const meta = storageMetadata && storageMetadata.files && storageMetadata.files[fileId];
-                if (!meta) continue;
-                if (i === 0) {
-                    window._currentIFCPath = fileId;
-                    window._currentIFCName = meta.name;
-                    window._currentIFCFolder = fileId.includes('/') ? fileId.slice(0, fileId.lastIndexOf('/')) : '';
-                }
-                const content = await window.BIMStorage.getFileSource('ifc', fileId);
-                if (content) {
-                    await window.parseIFCAsync(content, meta.name, i + 1, fileArray.length, fileId);
-                }
-            }
-
-            document.getElementById('loading').classList.remove('show');
-            window.combineData();
-            window.updateUI();
-            window.dispatchEvent(new CustomEvent('ifc:fileSelected'));
-            selectedStorageFiles.clear();
-        } catch (e) {
-            console.warn('Folder file load failed:', e);
-            ErrorHandler.error(i18n.t('viewer.storageLoadError'));
-            document.getElementById('loading').classList.remove('show');
-        }
-        return;
+    const files = [...selectedStorageFiles].map(id => storageMetadata?.files?.[id]).filter(Boolean);
+    closeStoragePickerModal();
+    if (await openIfcFromStorage(files)) {
+        selectedStorageFiles.clear();
     }
+}
 
+/** Opens stored files in the table, true when all of them were opened. */
+async function openIfcFromStorage(files) {
+    const loading = document.getElementById('loading');
+    loading.classList.add('show');
+    window.updateProgress(0, `${i18n.t('viewer.loadingFromStorage')} (0/${files.length})`);
     try {
-        const metadataTransaction = storageDB.transaction(['storage'], 'readonly');
-        const metadataStore = metadataTransaction.objectStore('storage');
-        const metadataRequest = metadataStore.get('ifc_files');
-
-        metadataRequest.onsuccess = async () => {
-            const storageData = metadataRequest.result?.value;
-            if (!storageData) {
-                ErrorHandler.error(i18n.t('viewer.storageLoadError'));
-                return;
-            }
-
-            document.getElementById('loading').classList.add('show');
-            window.updateProgress(0, `${i18n.t('viewer.loadingFromStorage')} (0/${selectedStorageFiles.size})`);
-            closeStoragePickerModal();
-
-            const fileArray = Array.from(selectedStorageFiles);
-            for (let i = 0; i < fileArray.length; i++) {
-                const fileId = fileArray[i];
-                const fileMetadata = storageData.files[fileId];
-
-                if (fileMetadata) {
-                    const contentTransaction = storageDB.transaction(['storage'], 'readonly');
-                    const contentStore = contentTransaction.objectStore('storage');
-                    const contentRequest = contentStore.get(`ifc_files_file_${fileId}`);
-
-                    const rawContent = await new Promise((resolve, reject) => {
-                        contentRequest.onsuccess = () => resolve(contentRequest.result?.value);
-                        contentRequest.onerror = () => reject(contentRequest.error);
-                    });
-
-                    // Stored content is gzipped; decompress (legacy data passes through).
-                    const fileContent = await window.Compression.decompressToSource(rawContent);
-
-                    if (fileContent) {
-                        await window.parseIFCAsync(fileContent, fileMetadata.name, i + 1, fileArray.length, fileId);
-                    }
-                }
-            }
-
-            document.getElementById('loading').classList.remove('show');
-            window.combineData();
-            window.updateUI();
-
-            // Dispatch event for wizard
-            window.dispatchEvent(new CustomEvent('ifc:fileSelected'));
-
-            selectedStorageFiles.clear();
-        };
-
-        metadataRequest.onerror = () => {
-            ErrorHandler.error(i18n.t('viewer.storageLoadError'));
-            document.getElementById('loading').classList.remove('show');
-        };
+        await window.BIMStorage.init();
+        if (window.BIMStorage.backend.kind === 'localFolder' && files.length > 0) {
+            const { id, name } = files[0];
+            window._currentIFCPath = id;
+            window._currentIFCName = name;
+            window._currentIFCFolder = id.includes('/') ? id.slice(0, id.lastIndexOf('/')) : '';
+        }
+        for (const [i, { id, name }] of files.entries()) {
+            await window.openStoredIfc(id, name, i + 1, files.length);
+        }
+        window.combineData();
+        window.updateUI();
+        window.dispatchEvent(new CustomEvent('ifc:fileSelected'));
+        return true;
     } catch (e) {
+        console.warn('Loading from the storage failed:', e);
         ErrorHandler.error(i18n.t('viewer.storageLoadError'));
-        document.getElementById('loading').classList.remove('show');
+        return false;
+    } finally {
+        loading.classList.remove('show');
     }
 }
 
@@ -1250,6 +1190,7 @@ window.toggleStorageFolder = toggleStorageFolder;
 window.selectAllFilesInFolder = selectAllFilesInFolder;
 window.toggleStorageFileSelection = toggleStorageFileSelection;
 window.loadSelectedFilesFromStorage = loadSelectedFilesFromStorage;
+window.openIfcFromStorage = openIfcFromStorage;
 
 // =======================
 // SPATIAL TREE

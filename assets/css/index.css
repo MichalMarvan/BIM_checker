@@ -920,6 +920,20 @@ html[data-lang="cs"] .file-tree-modern:empty::before {
     white-space: nowrap;
 }
 
+.file-prepared {
+    font-size: 0.8em;
+    color: var(--text-tertiary);
+    white-space: nowrap;
+}
+
+.file-prepared--ready::before {
+    content: '✓ ';
+}
+
+.tree-file.selected .file-prepared {
+    color: white;
+}
+
 .file-actions {
     display: none;
     gap: var(--spacing-xs);

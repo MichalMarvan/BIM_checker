@@ -61,13 +61,14 @@ export class IfcEngine {
   constructor(options = {}) {
     this._workerUrl = options.workerUrl || new URL('./workers/parser.worker.js', import.meta.url).href;
     this._models = new Map();   // Map<modelId, { meta, index }>
-    this._viewer = options.canvas
-      ? new ViewerCore(options.canvas, {
-        mergedGeometry: !!options.mergedGeometry,
-        geometryWorkerUrl: options.geometryWorkerUrl,
-        geometryIdleTimeoutMs: options.geometryIdleTimeoutMs,
-      })
-      : null;
+    const viewerOptions = {
+      mergedGeometry: !!options.mergedGeometry,
+      geometryWorkerUrl: options.geometryWorkerUrl,
+      geometryIdleTimeoutMs: options.geometryIdleTimeoutMs,
+    };
+    // withoutScreen: models are built but never drawn (preparing on the home page).
+    this._viewer = options.canvas ? new ViewerCore(options.canvas, viewerOptions)
+      : options.withoutScreen ? ViewerCore.withoutScreen(viewerOptions) : null;
     // Callback změny stavu vieweru (měření + řezné roviny). Pokud viewer ještě
     // neexistuje, drž ho zde a nasaď při jeho vzniku (viz onViewerStateChange).
     this._pendingStateChangeCb = null;
@@ -173,7 +174,7 @@ export class IfcEngine {
         // options.profile → opt-in geometry-build timing (viewer-core
         // summarizeGeometryProfile); stored on the viewer model record only.
         // options.geometry → 'workers' | 'main' | 'auto' (viewer-core addModel).
-        await this._viewer.addModel(modelId, index, { lengthScale, profile: !!options.profile, geometry: options.geometry });
+        await this._viewer.addModel(modelId, index, { lengthScale, profile: !!options.profile, geometry: options.geometry, sliceMs: options.sliceMs });
         const geometryStats = this._viewer._models.get(modelId)?.geometryStats;
         if (geometryStats) meta.geometry = { ...geometryStats };
         this._viewer._emit('modelLoaded', { modelId, stats: { ...meta } });
