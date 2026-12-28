@@ -808,9 +808,12 @@
 
     /**
      * @param {string|ArrayBuffer|Uint8Array|Blob} content - a Blob only in a worker
-     * @param {{ skipGeometry?: boolean }} [options] - leave out GEOMETRY_TYPES, see ValidationEngine.needsGeometry
+     * @param {{ skipGeometry?: boolean, selects?: (entityClass: string) => boolean }} [options]
+     *   skipGeometry - leave out GEOMETRY_TYPES, see ValidationEngine.needsGeometry
+     *   selects - return only entities of these classes; the first one is always returned, so that
+     *             a file without any of them differs from an empty file
      */
-    function parseIFCContent(content, fileName, { skipGeometry = false } = {}) {
+    function parseIFCContent(content, fileName, { skipGeometry = false, selects = null } = {}) {
         if (typeof content !== 'string' && !(content instanceof ArrayBuffer || ArrayBuffer.isView(content) || global.IFCText?.isBlob(content))) {
             throw new TypeError('IFC content must be a string, bytes or a Blob');
         }
@@ -883,8 +886,14 @@
         }
 
         const entities = [];
+        const selection = new Map();
+        const isSelected = type => {
+            if (selects && !selection.has(type)) selection.set(type, selects(type));
+            return !selects || selection.get(type);
+        };
         for (const [id, entity] of entityMap) {
             if (!entity.type.startsWith('IFC')) continue;
+            if (entities.length > 0 && !isSelected(entity.type)) continue;
 
             const typeId = typeByObject.get(id) || null;
             const ownDefinitions = definitionsForObject(id)

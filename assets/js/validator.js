@@ -570,16 +570,19 @@ function readFileAsText(file) {
 // IFC Parsing — dispatches to WorkerPool if available, falls back to main thread
 async function parseIFCFileAsync(content, fileName, specifications) {
     const skipGeometry = Boolean(specifications) && !ValidationEngine.needsGeometry(specifications);
+    // Entities no specification can select are not built: on a 138 MB file that halves the time.
+    const classes = specifications ? ValidationEngine.selectedClasses(specifications) : null;
     const pool = _getIfcParserPool();
     if (pool) {
         try {
-            return await pool.submit('PARSE', { content, fileName, skipGeometry });
+            return await pool.submit('PARSE', { content, fileName, skipGeometry, classes });
         } catch (e) {
             console.warn('Worker parse failed, falling back to main thread:', e);
         }
     }
     await new Promise(resolve => setTimeout(resolve, 0));
-    return IFCParserCore.parseIFCContent(IFCText.isBlob(content) ? await content.arrayBuffer() : content, fileName, { skipGeometry });
+    const selects = classes ? name => ValidationEngine.mayBeSelected(name, classes) : null;
+    return IFCParserCore.parseIFCContent(IFCText.isBlob(content) ? await content.arrayBuffer() : content, fileName, { skipGeometry, selects });
 }
 
 // Validation Logic

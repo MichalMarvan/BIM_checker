@@ -157,8 +157,10 @@ try {
                 output.push({ ...pair, actual: 'error', stage: 'parser', xsdValid: true, parserValid: false, details: `IDS parse: ${parsed.error.message}` });
                 continue;
             }
+            const classes = ValidationEngine.selectedClasses(parsed.specifications);
             const entities = IFCParserCore.parseIFCContent(ifcText, pair.relativeIfc, {
-                skipGeometry: !ValidationEngine.needsGeometry(parsed.specifications)
+                skipGeometry: !ValidationEngine.needsGeometry(parsed.specifications),
+                selects: classes && (name => ValidationEngine.mayBeSelected(name, classes))
             });
             const ifcSchema = IFCParserCore.detectSchema(ifcText);
             const specResults = [];

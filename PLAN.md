@@ -526,6 +526,19 @@ Cíl: viewer a parser správně podle buildingSMART; postup = validace → viewe
 
 Branch: 3d-viewer-integration
 
+## Příprava IFC předem (2026-12-28)
+
+Návrh: `docs/superpowers/specs/2026-12-28-priprava-ifc-design.md`
+
+- [x] Tabulka: soubor z úvodní obrazovky se připraví na pozadí a otevře bez čtení IFC
+  - Ověřeno 28. 12. 2026 · ThinkPad · D214_SO112402 (138 MB) 3,8 s → 0,17 s, D214_SO112201 0,04 s; data shodná s čerstvým čtením
+- [x] 3D viewer: model se sestaví na úvodní obrazovce bez vykreslování, viewer nečte IFC znovu
+  - Ověřeno 28. 12. 2026 · ThinkPad, softwarová grafika · D214_SO112402 20,6 s → 3,9 s a 5,9 s ve dvou měřeních; příprava trvá asi 15 s, nejdelší zaseknutí stránky 0,6 s
+  - Příprava pro klikání se počítá až po zobrazení modelu; zrychlení tímto krokem v klidu neměřeno
+- [x] Validátor: čte jen prvky, které může IDS vybrat (místo přípravy předem)
+  - Ověřeno 28. 12. 2026 · ThinkPad · čtení D214_SO112402 4,7 s → 2,5 s, výsledky shodné; korpus buildingSMART 334/334
+- [ ] Vyzkoušet na skutečné grafické kartě, s připojenou složkou a na mobilu
+
 ## IFC tabulka: mřížka a panel vlastností (2026-12-27)
 
 Návrh: `docs/superpowers/specs/2026-12-27-ifc-tabulka-design.md`

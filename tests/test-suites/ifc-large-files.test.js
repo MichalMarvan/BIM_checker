@@ -98,6 +98,32 @@ END-ISO-10303-21;
         expect(needs()).toBe(true);
     });
 
+    it('entities no specification can select may be left out without changing the results', async () => {
+        const simple = value => ({ type: 'simple', value });
+        const entity = name => ({ type: 'entity', name });
+        const status = { type: 'property', propertySet: simple('Pset_WallCommon'), baseName: simple('Status') };
+        const spec = (...applicability) => ({ name: 'S', ifcVersion: 'IFC4', applicability, requirements: [status], minOccurs: '0', maxOccurs: 'unbounded' });
+        const wall = spec(entity(simple('IFCWALL')));
+        const listed = spec(entity({ type: 'enumeration', values: ['IFCSLAB', 'IFCBEAM'] }));
+        const pattern = spec(entity({ type: 'restriction', base: 'xs:string', facets: [{ type: 'pattern', value: 'IFC(WALL|SLAB)' }] }));
+        const missing = { ...spec(entity(simple('IFCDOOR'))), minOccurs: '1' };
+        const anything = spec(status);
+        const all = IFCParserCore.parseIFCContent(IFC, 'a.ifc');
+        for (const specs of [[wall], [listed], [pattern], [missing], [wall, listed, missing], [wall, anything]]) {
+            const classes = ValidationEngine.selectedClasses(specs);
+            expect(classes === null).toBe(specs.includes(anything));
+            const selects = classes ? name => ValidationEngine.mayBeSelected(name, classes) : null;
+            const some = IFCParserCore.parseIFCContent(IFC, 'a.ifc', { selects });
+            expect(some.length > 0 && (classes === null || some.length < all.length)).toBe(true);
+            for (const one of specs) {
+                expect(plain(await ValidationEngine.validateBatch(some, one))).toBe(plain(await ValidationEngine.validateBatch(all, one)));
+            }
+        }
+        // In IFC2X3 a sensor is a general element with a sensor type.
+        expect(ValidationEngine.mayBeSelected('IFCDISTRIBUTIONCONTROLELEMENT', [simple('IFCSENSOR')])).toBe(true);
+        expect(ValidationEngine.mayBeSelected('IFCWALL', [simple('IFCSENSOR')])).toBe(false);
+    });
+
     it('counts types without building entities', () => {
         const counts = IFCParserCore.countTypes(bytes);
         expect(counts.get('IFCSLAB')).toBe(1);

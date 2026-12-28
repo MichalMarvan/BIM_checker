@@ -38,4 +38,6 @@ tabulka 3,8 s, 3D viewer 20,6 s poprvé a 5,8 s podruhé, validátor 6,0 s.
 - 3D model připravený předem je stejný jako z vieweru (až na vygenerované ID).
 
 ## Pořadí
-1. tabulka, 2. 3D viewer (i zkrácení opakovaného otevření), 3. validátor (celá data mají 264 MB, hledá se úspornější podoba).
+1. tabulka, 2. 3D viewer (i zkrácení opakovaného otevření), 3. validátor.
+
+Validátor se nakonec nepřipravuje předem: celá data mají 264 MB. Místo toho čte jen prvky, které může některá specifikace IDS vybrat (`ValidationEngine.selectedClasses`). Když specifikace typ prvku neurčuje, čte se vše jako dosud.

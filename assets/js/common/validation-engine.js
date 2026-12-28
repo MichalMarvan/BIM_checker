@@ -579,6 +579,24 @@ const ValidationEngine = (function() {
         });
     }
 
+    /**
+     * Class names the specifications can select, as constraints for mayBeSelected.
+     * Null when some specification may select any class.
+     */
+    function selectedClasses(specifications) {
+        const names = (specifications || []).map(spec => (spec.applicability || []).find(facet => facet.type === 'entity')?.name);
+        return names.every(Boolean) ? names : null;
+    }
+
+    /** False only for a class that none of the constraints can select, whatever its type object is. */
+    function mayBeSelected(entityClass, constraints) {
+        return constraints.some(constraint => {
+            const values = constraint.type === 'enumeration' ? constraint.values || [] : [constraint.value];
+            return entityNameMatches({ entity: entityClass }, constraint, {})
+                || values.some(value => IFC2X3_OCCURRENCE_TYPES[value]?.[0] === entityClass);
+        });
+    }
+
     function filterByApplicability(entities, applicability, ctx) {
         if (!applicability || applicability.length === 0) return entities;
         return entities.filter(entity => applicability.every(facet => checkFacetMatch(entity, facet, ctx)));
@@ -712,6 +730,8 @@ const ValidationEngine = (function() {
         cardinalityResult,
         checkEntityFacet,
         needsGeometry,
+        selectedClasses,
+        mayBeSelected,
         checkPredefinedType,
         checkPropertyFacet,
         checkAttributeFacet,

@@ -29,6 +29,8 @@ All notable changes to this project will be documented in this file.
 - **IFC table:** Escape in a cell really cancels the edit (the cancelled value used to be written to the exported IFC), numbers are sorted by size, and the page warns before it is closed with unsaved edits
 
 ### Added
+- IFC files uploaded on the home page are prepared in the background, so the IFC table and the 3D viewer open them without reading the whole file again; the state is shown next to each file
+- IDS validation of large files is faster: only elements a specification can select are read
 - **Files over 512 MB** open also in the validator, the IFC table and its export
 - **3D viewer: all tools are on** and work with one selection: search (text or meaning), model tree, colours, saved selections, element table, issues with pins and BCF, image, PDF report and shared links
 - **3D viewer, clashes:** computed on the real shape with the size of the overlap; touching elements are not reported; optional minimum gap; an issue can be made from a clash
