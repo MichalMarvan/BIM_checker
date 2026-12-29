@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Fixed
+- An update from an older release no longer shows new pages with old styles and texts
 - **IFC export** rewritten (`ifc-export.js`): correct STEP text encoding, typed values, quantities, shared property sets are copied instead of changing other elements, edits that cannot be written are reported
 - **IDS validation** follows the current buildingSMART test corpus (334/334): ranges have no tolerance, units and temperature offsets, bounded/list/enumerated values, predefined types from the type object, XML Schema regular expressions (`^` and `$` are literal characters)
 - **IDS editor** no longer loses data types, patterns, exclusive or zero bounds, several patterns, name restrictions or annotations when a facet is opened and saved

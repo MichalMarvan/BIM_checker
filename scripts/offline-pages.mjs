@@ -19,6 +19,17 @@ const mime = {
     '.xsd': 'application/xml'
 };
 
+// What releases up to 0.12 do: pages from the network, everything else from an old cache.
+const legacyWorker = `
+self.addEventListener('install', event => event.waitUntil(caches.open('bim-checker-v70')
+    .then(cache => cache.put('/assets/js/common/translations.js', new Response('window.translations = { cs: {}, en: {} };', { headers: { 'Content-Type': 'application/javascript' } })))
+    .then(() => self.skipWaiting())));
+self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
+self.addEventListener('fetch', event => {
+    if (event.request.mode !== 'navigate') event.respondWith(caches.match(event.request).then(cached => cached || fetch(event.request)));
+});`;
+let servesLegacyWorker = false;
+
 function safePath(urlPath) {
     const pathname = decodeURIComponent(new URL(urlPath, 'http://127.0.0.1').pathname);
     const path = resolve(root, pathname === '/' ? 'index.html' : pathname.slice(1));
@@ -31,6 +42,10 @@ const server = createServer((request, response) => {
     if (url.pathname.endsWith('.html')) {
         const clean = url.pathname.replace(/(index)?\.html$/, '');
         response.writeHead(308, { Location: clean + url.search }).end();
+        return;
+    }
+    if (servesLegacyWorker && url.pathname === '/sw.js') {
+        response.writeHead(200, { 'Content-Type': 'application/javascript', 'Cache-Control': 'no-cache' }).end(legacyWorker);
         return;
     }
     const page = `${url.pathname}.html`;
@@ -59,12 +74,31 @@ function check(condition, message) {
     if (!condition) failures.push(message);
 }
 
+async function checkLegacyUpdate() {
+    const context = await browser.createBrowserContext();
+    const page = await context.newPage();
+    const route = `${origin}/pages/ifc-viewer-multi-file`;
+    servesLegacyWorker = true;
+    await page.goto(route, { waitUntil: 'load' });
+    await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller), { timeout: 30000 });
+    servesLegacyWorker = false;
+    await page.goto(route, { waitUntil: 'load' });
+    const isTranslated = () => typeof window.translations?.cs?.['viewer.edit.hint'] === 'string';
+    check(!await page.evaluate(isTranslated), 'The simulated old service worker does not serve old assets');
+    await page.waitForFunction(isTranslated, { timeout: 60000 })
+        .then(() => page.waitForFunction(async () => (await caches.keys()).every(name => !/^bim-checker-v\d/.test(name))))
+        .then(() => console.log('PASS update from the service worker of an old release'))
+        .catch(error => failures.push(`Update from an old release: ${error.message}`));
+    await context.close();
+}
+
 try {
     browser = await puppeteer.launch({
         headless: true,
         executablePath: existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined,
         args: ['--no-sandbox', '--disable-setuid-sandbox', '--use-gl=swiftshader', '--enable-unsafe-swiftshader']
     });
+    await checkLegacyUpdate();
     const page = await browser.newPage();
     const localFailures = [];
     page.on('pageerror', error => localFailures.push(`pageerror: ${error.message}`));

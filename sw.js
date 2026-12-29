@@ -40,9 +40,18 @@ function withoutRedirect(response) {
 // prevents activating a release that only appears to work offline.
 self.addEventListener('install', (event) => {
     event.waitUntil(
-        caches.open(CORE_CACHE).then(cache => cache.addAll(PRECACHE.assets))
+        caches.open(CORE_CACHE)
+            .then(cache => cache.addAll(PRECACHE.assets))
+            .then(replaceLegacyWorker)
     );
 });
+
+// The worker of releases up to 0.12 mixes new pages with its old assets, and
+// its pages cannot ask for the update, so it must not be waited for.
+async function replaceLegacyWorker() {
+    const names = await caches.keys();
+    if (names.some(name => /^bim-checker-v\d/.test(name))) await self.skipWaiting();
+}
 
 // Activate - clean up old caches
 self.addEventListener('activate', (event) => {
