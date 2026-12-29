@@ -558,5 +558,5 @@ Návrh: `docs/superpowers/specs/2026-12-27-ifc-tabulka-design.md`
   - Změna 3 542 prvků najednou asi 0,5 s, uložení souboru se 137 MB asi 3 s
   - Neověřeno: uložení do připojené složky, telefon do ruky, otevření uloženého IFC v jiném programu
   - Tabulka zatím neukazuje množství (IFCELEMENTQUANTITY); oficiální šablony vlastností čekají na prověření licence
-- [ ] Etapa 3: práce jako v Excelu
+- [ ] Etapa 3: práce jako v Excelu (označení oblasti, schránka, vyplnění dolů) a množství z IFCELEMENTQUANTITY v tabulce (schváleno 29. 12. 2026; začít, až Michal vyzkouší etapu 2)
 - [ ] Etapa 4: dokončení a úklid
